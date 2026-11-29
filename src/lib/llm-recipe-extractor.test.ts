@@ -121,6 +121,110 @@ describe("LlmRecipeExtractor", () => {
     }
   });
 
+  it("retries a truncated preparation-step response and accepts the complete plan", async () => {
+    vi.stubEnv("LLM_MODEL", "big-pickle");
+    vi.stubEnv("LLM_KEY", "test-key");
+    const requestBodies: string[] = [];
+    const request = vi
+      .fn()
+      .mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        requestBodies.push(String(init?.body ?? ""));
+        return requestBodies.length === 1
+          ? new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "length",
+                    message: { content: '{"steps":[{"title":"Prepare' },
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          : new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: {
+                      content: JSON.stringify({
+                        steps: [
+                          {
+                            title: "Mix the filling",
+                            ingredients: ["2 sweet potatoes"],
+                            method: ["Mash the cooked sweet potatoes."],
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+              { status: 200 },
+            );
+      });
+    vi.stubGlobal("fetch", request);
+
+    try {
+      await expect(
+        createLlmPreparationStepGenerator()({
+          title: "Sweet potato pie",
+          ingredients: ["2 sweet potatoes"],
+          method: ["Cook and mash the sweet potatoes."],
+        }),
+      ).resolves.toEqual([
+        {
+          title: "Mix the filling",
+          ingredients: ["2 sweet potatoes"],
+          method: ["Mash the cooked sweet potatoes."],
+        },
+      ]);
+
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(requestBodies[0] ?? "{}").max_tokens).toBe(3000);
+      expect(JSON.parse(requestBodies[1] ?? "{}").max_tokens).toBe(4500);
+      expect(requestBodies[0]).toContain("shortest clear, sequential set");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("returns a clear error after bounded retries cannot produce a complete plan", async () => {
+    vi.stubEnv("LLM_MODEL", "big-pickle");
+    vi.stubEnv("LLM_KEY", "test-key");
+    const request = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "length",
+              message: { content: '{"steps":[' },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", request);
+
+    try {
+      await expect(
+        createLlmPreparationStepGenerator()({
+          title: "Sweet potato pie",
+          ingredients: ["2 sweet potatoes"],
+          method: ["Cook and mash the sweet potatoes."],
+        }),
+      ).rejects.toThrow(
+        "The preparation-step plan was truncated after retrying. Please try generating the steps again.",
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("rejects generated steps that change or omit original ingredients", async () => {
     vi.stubEnv("LLM_MODEL", "big-pickle");
     vi.stubEnv("LLM_KEY", "test-key");
