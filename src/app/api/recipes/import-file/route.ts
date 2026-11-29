@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
-import { createLlmRecipeExtractor } from "@/lib/llm-recipe-extractor";
+import {
+  createLlmRecipeExtractor,
+  LlmRecipeExtractionError,
+} from "@/lib/llm-recipe-extractor";
 import {
   createRecipeFileExtractor,
   MAX_RECIPE_FILE_SIZE,
   RecipeFileImportError,
 } from "@/lib/recipe-file-extractor";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { currentUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -13,24 +16,10 @@ export const maxDuration = 120;
 const MAX_MULTIPART_SIZE = MAX_RECIPE_FILE_SIZE + 64 * 1024;
 
 export async function POST(request: Request) {
-  const client = await createSupabaseServerClient();
-  const { data } = await client.auth.getUser();
-  if (!data.user) {
+  if (!(await currentUser())) {
     return NextResponse.json(
       { recipe: null, warning: "Sign in before importing a recipe." },
       { status: 401 },
-    );
-  }
-  const { data: membership } = await client
-    .from("household_members")
-    .select("household_id")
-    .eq("user_id", data.user.id)
-    .limit(1)
-    .maybeSingle();
-  if (!membership) {
-    return NextResponse.json(
-      { recipe: null, warning: "Create or join a household before importing recipes." },
-      { status: 403 },
     );
   }
 
@@ -83,7 +72,18 @@ export async function POST(request: Request) {
           : "Unknown PDF parser error";
         console.error(`[recipe-file-import] PDF text extraction failed: ${detail}`);
       } else {
-        console.error(`[recipe-file-import] ${error.stage} failed`);
+        const cause = error.cause;
+        const detail =
+          cause instanceof LlmRecipeExtractionError
+            ? `${cause.name} (stage=${cause.stage}): ${cause.message}` +
+              (cause.status === undefined ? "" : ` [status=${cause.status}]`) +
+              (cause.cause instanceof Error
+                ? ` [cause=${cause.cause.name}]`
+                : "")
+            : cause instanceof Error
+              ? `${cause.name}: unexpected extraction failure`
+              : "Unknown extraction failure";
+        console.error(`[recipe-file-import] ${error.stage} failed: ${detail}`);
       }
       return NextResponse.json(
         {

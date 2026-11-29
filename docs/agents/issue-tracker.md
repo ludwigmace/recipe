@@ -18,6 +18,18 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Clarification gate before implementation
+
+Before claiming or delegating an issue, read its body and comments and check whether they define the intended behavior well enough to implement without choosing between materially different interpretations.
+
+- Prefix every AI-authored issue comment with `[pocock-worker-luna-opencode]` so the reporter can distinguish it from a human comment.
+- If a blocking product or acceptance question is unanswered, post concise, numbered questions as a comment on the issue with `gh issue comment <number> --body "..."`, then add the `needs-info` label. Ask only questions whose answers could change the implementation; use a reasonable default for routine implementation details.
+- Pause there: do not assign the issue, add `in-progress`, create a worktree, delegate implementation, or open a PR while waiting for answers.
+- When the reporter answers, re-read the issue and comments. If the answer does not resolve the ambiguity, post a focused, prefixed follow-up and keep `needs-info`. If it does, post a prefixed acknowledgment summarizing the interpretation the agent proposes to implement, remove `needs-info`, add `needs-human-approval`, and pause.
+- Proceed only after the reporter explicitly approves that interpretation in a GitHub comment. Then remove `needs-human-approval`, add `ready-for-agent`, and continue through the normal claim and implementation flow. A reaction alone is not approval.
+
+The human answers and approves directly in the GitHub issue. The agent does not wait in-session for a notification; it resumes when asked to continue and re-reads the issue for the answer or approval.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

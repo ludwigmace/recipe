@@ -9,39 +9,33 @@ function createMemoryStore(): RecipeStore {
   const recipes = new Map<string, Recipe>();
 
   return {
-    async findBySource(householdId, sourceUrl) {
+    async findBySource(sourceUrl) {
       return (
         [...recipes.values()].find(
-          (recipe) =>
-            recipe.householdId === householdId && recipe.sourceUrl === sourceUrl,
+          (recipe) => recipe.sourceUrl === sourceUrl,
         ) ?? null
       );
     },
-    async findById(householdId, recipeId) {
-      const recipe = recipes.get(recipeId);
-      return recipe?.householdId === householdId ? recipe : null;
+    async findById(recipeId) {
+      return recipes.get(recipeId) ?? null;
     },
-    async search(householdId, query) {
+    async search(query) {
       return [...recipes.values()].filter(
         (recipe) =>
-          recipe.householdId === householdId &&
           recipe.archivedAt === null &&
           recipe.title.toLowerCase().includes(query.toLowerCase()),
       );
     },
-    async listArchived(householdId) {
+    async listArchived() {
       return [...recipes.values()].filter(
-        (recipe) =>
-          recipe.householdId === householdId && recipe.archivedAt !== null,
+        (recipe) => recipe.archivedAt !== null,
       );
     },
     async insert(recipe) {
       if (
         recipe.sourceUrl !== null &&
         [...recipes.values()].some(
-          (existing) =>
-            existing.householdId === recipe.householdId &&
-            existing.sourceUrl === recipe.sourceUrl,
+          (existing) => existing.sourceUrl === recipe.sourceUrl,
         )
       ) {
         throw new Error("duplicate source");
@@ -49,8 +43,8 @@ function createMemoryStore(): RecipeStore {
       recipes.set(recipe.id, recipe);
       return recipe;
     },
-    async update(householdId, recipeId, changes) {
-      const current = await this.findById(householdId, recipeId);
+    async update(recipeId, changes) {
+      const current = await this.findById(recipeId);
       if (!current) return null;
       const updated = { ...current, ...changes };
       recipes.set(recipeId, updated);
@@ -64,7 +58,6 @@ describe("RecipeLibrary", () => {
     const library = createRecipeLibrary(createMemoryStore());
 
     const { recipe: saved } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Grandma's Soup",
       ingredients: ["2 cups broth"],
@@ -79,7 +72,6 @@ describe("RecipeLibrary", () => {
   it("saves and edits multiple recipe badges", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Tomato Soup",
       ingredients: ["tomatoes"],
@@ -89,7 +81,6 @@ describe("RecipeLibrary", () => {
     });
 
     const edited = await library.edit({
-      householdId: "home-1",
       recipeId: recipe.id,
       title: "Tomato Soup",
       ingredients: ["tomatoes"],
@@ -104,7 +95,6 @@ describe("RecipeLibrary", () => {
   it("updates recipe badges without editing recipe content", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Tomato Soup",
       ingredients: ["tomatoes"],
@@ -113,7 +103,6 @@ describe("RecipeLibrary", () => {
     });
 
     const updated = await library.setBadges({
-      householdId: "home-1",
       recipeId: recipe.id,
       badges: ["dinner", "soup"],
     });
@@ -129,7 +118,6 @@ describe("RecipeLibrary", () => {
   it("saves a separate, normalized preparation-step version", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Tomato Soup",
       ingredients: ["2 cups tomatoes", "1 cup broth"],
@@ -138,7 +126,6 @@ describe("RecipeLibrary", () => {
     });
 
     const updated = await library.setPreparationSteps({
-      householdId: "home-1",
       recipeId: recipe.id,
       preparationSteps: [
         {
@@ -155,17 +142,121 @@ describe("RecipeLibrary", () => {
     });
 
     expect(updated.preparationSteps).toEqual([
-      { title: "Prepare", ingredients: ["2 cups tomatoes"], method: ["Chop tomatoes"] },
-      { title: "Cook", ingredients: ["1 cup broth"], method: ["Simmer", "Blend"] },
+      {
+        title: "Prepare",
+        ingredients: [{
+          text: "2 cups tomatoes",
+          sourceText: null,
+          needsReview: false,
+          reviewed: false,
+        }],
+        method: ["Chop tomatoes"],
+      },
+      {
+        title: "Cook",
+        ingredients: [
+          {
+            text: "1 cup broth",
+            sourceText: null,
+            needsReview: false,
+            reviewed: false,
+          },
+        ],
+        method: ["Simmer", "Blend"],
+      },
     ]);
     expect(updated.ingredients).toEqual(["2 cups tomatoes", "1 cup broth"]);
     expect(updated.method).toEqual(["Cook until soft", "Blend"]);
   });
 
+  it("preserves per-use ingredient portions and their original source references", async () => {
+    const library = createRecipeLibrary(createMemoryStore());
+    const { recipe } = await library.save({
+      actorId: "member-1",
+      title: "Olive Oil Cake",
+      ingredients: ["2 tbsp olive oil, divided"],
+      method: ["Heat oil", "Finish with oil"],
+      sourceUrl: null,
+    });
+    const preparationSteps = JSON.parse(JSON.stringify([
+      {
+        title: "Heat the oil",
+        ingredients: [{
+          text: "1 tbsp olive oil",
+          sourceText: "2 tbsp olive oil, divided",
+          needsReview: false,
+          reviewed: false,
+        }],
+        method: ["Heat 1 tbsp oil."],
+      },
+      {
+        title: "Finish",
+        ingredients: [{
+          text: "remaining 1 tbsp olive oil",
+          sourceText: "2 tbsp olive oil, divided",
+          needsReview: false,
+          reviewed: false,
+        }],
+        method: ["Drizzle with remaining oil."],
+      },
+    ]));
+
+    const updated = await library.setPreparationSteps({
+      recipeId: recipe.id,
+      preparationSteps,
+    });
+
+    expect(updated.preparationSteps).toEqual(preparationSteps);
+  });
+
+  it("requires ambiguous ingredient portions to be reviewed before saving", async () => {
+    const library = createRecipeLibrary(createMemoryStore());
+    const { recipe } = await library.save({
+      actorId: "member-1",
+      title: "Olive Oil Cake",
+      ingredients: ["2 tbsp olive oil, divided"],
+      method: ["Heat oil"],
+      sourceUrl: null,
+    });
+    const preparationSteps = JSON.parse(JSON.stringify([{
+      title: "Heat the oil",
+      ingredients: [{
+        text: "olive oil portion",
+        sourceText: "2 tbsp olive oil, divided",
+        needsReview: true,
+        reviewed: false,
+      }],
+      method: ["Heat the oil."],
+    }]));
+
+    await expect(
+      library.setPreparationSteps({
+        recipeId: recipe.id,
+        preparationSteps,
+      }),
+    ).rejects.toThrow("Review ambiguous ingredient portions before saving");
+
+    preparationSteps[0].ingredients[0].reviewed = true;
+    await expect(
+      library.setPreparationSteps({
+        recipeId: recipe.id,
+        preparationSteps,
+      }),
+    ).resolves.toMatchObject({
+      preparationSteps: [{
+        ingredients: [{
+          text: "olive oil portion",
+          sourceText: "2 tbsp olive oil, divided",
+          needsReview: true,
+          reviewed: true,
+        }],
+      }],
+    });
+  });
+
   it("can remove the preparation-step version without changing the original", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Tomato Soup",
       ingredients: ["tomatoes"],
@@ -173,13 +264,11 @@ describe("RecipeLibrary", () => {
       sourceUrl: null,
     });
     await library.setPreparationSteps({
-      householdId: "home-1",
       recipeId: recipe.id,
       preparationSteps: [{ title: "Cook", ingredients: ["tomatoes"], method: ["Simmer"] }],
     });
 
     const updated = await library.setPreparationSteps({
-      householdId: "home-1",
       recipeId: recipe.id,
       preparationSteps: null,
     });
@@ -192,7 +281,6 @@ describe("RecipeLibrary", () => {
   it("requires at least one complete preparation step", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Tomato Soup",
       ingredients: ["tomatoes"],
@@ -202,7 +290,6 @@ describe("RecipeLibrary", () => {
 
     await expect(
       library.setPreparationSteps({
-        householdId: "home-1",
         recipeId: recipe.id,
         preparationSteps: [],
       }),
@@ -212,7 +299,6 @@ describe("RecipeLibrary", () => {
   it("requires ingredients to be assigned to preparation steps", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Tomato Soup",
       ingredients: ["tomatoes"],
@@ -222,7 +308,6 @@ describe("RecipeLibrary", () => {
 
     await expect(
       library.setPreparationSteps({
-        householdId: "home-1",
         recipeId: recipe.id,
         preparationSteps: [{ title: "Cook", ingredients: [], method: ["Simmer"] }],
       }),
@@ -234,7 +319,6 @@ describe("RecipeLibrary", () => {
 
     await expect(
       library.save({
-        householdId: "home-1",
         actorId: "member-1",
         title: "Grandma's Soup",
         ingredients: ["2 cups broth"],
@@ -248,7 +332,6 @@ describe("RecipeLibrary", () => {
     const library = createRecipeLibrary(createMemoryStore());
 
     const { recipe: first } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Grandma's Soup",
       ingredients: ["2 cups broth"],
@@ -256,7 +339,6 @@ describe("RecipeLibrary", () => {
       sourceUrl: null,
     });
     const { recipe: second } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sunday Roast",
       ingredients: ["1 roast"],
@@ -270,7 +352,6 @@ describe("RecipeLibrary", () => {
   it("saves a recipe and makes it findable by title", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe: saved } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato", "1 pie crust"],
@@ -280,14 +361,13 @@ describe("RecipeLibrary", () => {
 
     expect(saved.title).toBe("Sweet Potato Pie");
     await expect(
-      library.search({ householdId: "home-1", query: "sweet potato" }),
+      library.search({ query: "sweet potato" }),
     ).resolves.toContainEqual(saved);
   });
 
   it("returns the existing recipe when the same source URL is saved again", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const draft = {
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato", "1 pie crust"],
@@ -304,10 +384,9 @@ describe("RecipeLibrary", () => {
     expect(secondResult.wasDuplicate).toBe(true);
   });
 
-  it("finds a saved recipe by its canonical source URL within its household", async () => {
+  it("finds a saved recipe by its canonical source URL in the shared library", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
@@ -317,22 +396,19 @@ describe("RecipeLibrary", () => {
 
     await expect(
       library.findBySource({
-        householdId: "home-1",
         sourceUrl: "https://example.com/sweet-potato-pie#recipe",
       }),
     ).resolves.toEqual(recipe);
     await expect(
       library.findBySource({
-        householdId: "home-2",
         sourceUrl: "https://example.com/sweet-potato-pie",
       }),
-    ).resolves.toBeNull();
+    ).resolves.toEqual(recipe);
   });
 
-  it("finds a recipe by id only within its household", async () => {
+  it("finds a recipe by id in the shared library", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
@@ -341,17 +417,13 @@ describe("RecipeLibrary", () => {
     });
 
     await expect(
-      library.findById({ householdId: "home-1", recipeId: recipe.id }),
+      library.findById({ recipeId: recipe.id }),
     ).resolves.toEqual(recipe);
-    await expect(
-      library.findById({ householdId: "home-2", recipeId: recipe.id }),
-    ).resolves.toBeNull();
   });
 
   it("opens an existing recipe even when the duplicate page cannot be extracted", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const draft = {
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
@@ -374,7 +446,6 @@ describe("RecipeLibrary", () => {
   it("returns the winning recipe when simultaneous saves race on the same URL", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const draft = {
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
@@ -394,7 +465,6 @@ describe("RecipeLibrary", () => {
   it("hides an archived recipe from normal search", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
@@ -402,53 +472,50 @@ describe("RecipeLibrary", () => {
       sourceUrl: "https://example.com/sweet-potato-pie",
     });
 
-    await library.archive({ householdId: "home-1", recipeId: recipe.id });
+    await library.archive({ recipeId: recipe.id });
 
     await expect(
-      library.search({ householdId: "home-1", query: "sweet potato" }),
+      library.search({ query: "sweet potato" }),
     ).resolves.toEqual([]);
   });
 
   it("lists archived recipes separately so members can restore them", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
       method: ["Bake until set"],
       sourceUrl: "https://example.com/sweet-potato-pie",
     });
-    await library.archive({ householdId: "home-1", recipeId: recipe.id });
+    await library.archive({ recipeId: recipe.id });
 
     await expect(
-      library.listArchived({ householdId: "home-1" }),
+      library.listArchived(),
     ).resolves.toContainEqual(expect.objectContaining({ id: recipe.id }));
   });
 
   it("restores an archived recipe to normal search", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
       method: ["Bake until set"],
       sourceUrl: "https://example.com/sweet-potato-pie",
     });
-    await library.archive({ householdId: "home-1", recipeId: recipe.id });
+    await library.archive({ recipeId: recipe.id });
 
-    await library.restore({ householdId: "home-1", recipeId: recipe.id });
+    await library.restore({ recipeId: recipe.id });
 
     await expect(
-      library.search({ householdId: "home-1", query: "sweet potato" }),
+      library.search({ query: "sweet potato" }),
     ).resolves.toContainEqual(expect.objectContaining({ id: recipe.id }));
   });
 
   it("updates the shared recipe content without changing its source", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
@@ -457,7 +524,6 @@ describe("RecipeLibrary", () => {
     });
 
     const edited = await library.edit({
-      householdId: "home-1",
       recipeId: recipe.id,
       title: "Grandma's Sweet Potato Pie",
       ingredients: ["3 cups mashed sweet potato"],
@@ -475,7 +541,6 @@ describe("RecipeLibrary", () => {
   it("restores an archived recipe when its source URL is saved again", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const draft = {
-      householdId: "home-1",
       actorId: "member-1",
       title: "Sweet Potato Pie",
       ingredients: ["2 cups mashed sweet potato"],
@@ -483,7 +548,7 @@ describe("RecipeLibrary", () => {
       sourceUrl: "https://example.com/sweet-potato-pie",
     };
     const { recipe: saved } = await library.save(draft);
-    await library.archive({ householdId: "home-1", recipeId: saved.id });
+    await library.archive({ recipeId: saved.id });
 
     const reopened = await library.save({
       ...draft,
@@ -502,7 +567,6 @@ describe("RecipeLibrary", () => {
 
     await expect(
       library.save({
-        householdId: "home-1",
         actorId: "member-1",
         title: "Sweet Potato Pie",
         ingredients: ["2 cups mashed sweet potato"],

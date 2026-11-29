@@ -7,6 +7,5 @@ export interface ExistingRecipeSummary {
 export interface ActionState {
   error?: string;
   message?: string;
-  inviteUrl?: string;
   existingRecipe?: ExistingRecipeSummary;
 }

@@ -1,16 +1,14 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { updateHouseholdBadgesAction } from "@/app/actions";
+import { updateAvailableBadgesAction } from "@/app/actions";
 
 export function BadgeSettings({
-  householdId,
   availableBadges,
 }: {
-  householdId: string;
   availableBadges: string[];
 }) {
-  const [state, action, pending] = useActionState(updateHouseholdBadgesAction, {});
+  const [state, action, pending] = useActionState(updateAvailableBadgesAction, {});
   const [badges, setBadges] = useState(availableBadges);
   const [newBadge, setNewBadge] = useState("");
 
@@ -23,9 +21,8 @@ export function BadgeSettings({
 
   return (
     <form className="badge-settings-form" action={action}>
-      <input type="hidden" name="householdId" value={householdId} />
       <input type="hidden" name="badges" value={badges.join("\n")} />
-      <p>Choose the badges people can add to recipes in this household.</p>
+      <p>Choose the badges people can add to recipes in this library.</p>
       <ul className="badge-settings-list">
         {badges.map((badge) => (
           <li key={badge}>

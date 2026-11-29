@@ -1,27 +1,27 @@
 # Recipe Library
 
-This context helps a household collect, find, and cook from recipes together.
+This context helps a small group collect, find, and cook from recipes together.
 
 ## Language
 
-**Household**:
-A group of people who share one recipe library.
+**Installation**:
+One self-hosted RecipeRepo deployment serving one shared recipe library.
 
-**Household member**:
-A person invited into a household. Members can invite others and manage recipes in the shared library.
+**User**:
+A person with a username and password or PIN who can make changes to the shared recipe library.
 
 **Recipe library**:
-A household's collection of saved recipes.
+The collection of saved recipes for one installation. Anyone on the private network can view it; signed-in users can change it.
 
 **Recipe**:
 Cooking instructions organized by a title, ingredients, and method.
 
 **Saved recipe**:
-A recipe kept as a stable copy in the household's library. It may retain its source webpage separately when one is available. Members can correct the shared copy.
+A recipe kept as a stable copy in the recipe library. It may retain its source webpage separately when one is available. Signed-in users can correct the shared copy.
 _Avoid_: Bookmark
 
 **Recipe source**:
 The webpage a recipe came from, when one is recorded.
 
 **Archived recipe**:
-A saved recipe removed from normal search but retained so a household member can restore it.
+A saved recipe removed from normal search but retained so a signed-in user can restore it.

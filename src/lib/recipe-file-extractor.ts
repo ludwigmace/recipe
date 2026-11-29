@@ -89,8 +89,8 @@ export function createRecipeFileExtractor(
       let recipe: Awaited<ReturnType<AiRecipeExtractor>>;
       try {
         recipe = await extractWithAi(sourceText);
-      } catch {
-        throw new RecipeFileImportError("recipe-extraction");
+      } catch (error) {
+        throw new RecipeFileImportError("recipe-extraction", { cause: error });
       }
       if (
         !recipe?.title.trim() ||

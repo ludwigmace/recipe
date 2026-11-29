@@ -4,7 +4,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "RecipeRepo — your household cookbook",
+  title: "RecipeRepo — shared recipes",
   description: "A calm, shared place to save and cook from recipes.",
 };
 

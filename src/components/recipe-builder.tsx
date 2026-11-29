@@ -21,18 +21,14 @@ function emptyDraft(sourceUrl: string | null): Draft {
 }
 
 export function RecipeBuilder({
-  householdId,
-  householdName,
-  memberEmail,
+  username,
   availableBadges,
 }: {
-  householdId: string;
-  householdName: string;
-  memberEmail: string;
+  username: string;
   availableBadges: string[];
 }) {
-  const libraryUrl = `/?household=${encodeURIComponent(householdId)}`;
-  const settingsUrl = `/settings?household=${encodeURIComponent(householdId)}`;
+  const libraryUrl = "/";
+  const settingsUrl = "/settings";
   const router = useRouter();
   const [entryPath, setEntryPath] = useState<EntryPath | null>(null);
   const [url, setUrl] = useState("");
@@ -113,7 +109,7 @@ export function RecipeBuilder({
     const request = ++sourceCheckRequestRef.current;
     setSourceCheckError("");
     try {
-      const existing = await findRecipeBySourceAction(householdId, sourceUrl);
+      const existing = await findRecipeBySourceAction(sourceUrl);
       if (request !== sourceCheckRequestRef.current) return null;
       setExistingRecipe(existing);
       return existing;
@@ -229,18 +225,18 @@ export function RecipeBuilder({
             if (!confirmLeave()) event.preventDefault();
           }}
         >
-          {householdName}
+          RecipeRepo
         </Link>
         <div className="topbar-actions">
           <Link className="member-email" href={settingsUrl}>
-            {memberEmail || "Account settings"}
+            {username}
           </Link>
         </div>
       </header>
 
       <section className="recipe-builder">
         <h1>Add a recipe</h1>
-        <p className="hero-copy">Add it to {householdName}’s shared collection.</p>
+        <p className="hero-copy">Add it to the shared recipe library.</p>
 
         {entryPath === null ? (
           <div className="recipe-paths" aria-label="Choose how to add a recipe">
@@ -310,7 +306,6 @@ export function RecipeBuilder({
                 )}
                 {existingRecipe && (
                   <ExistingRecipeNotice
-                    householdId={householdId}
                     recipe={existingRecipe}
                     onOpen={openExistingRecipe}
                   />
@@ -324,7 +319,6 @@ export function RecipeBuilder({
                     key={entryPath}
                     draft={draft}
                     entryPath="webpage"
-                    householdId={householdId}
                     availableBadges={availableBadges}
                     warning={warning}
                     existingRecipe={existingRecipe}
@@ -376,7 +370,6 @@ export function RecipeBuilder({
                     key={entryPath}
                     draft={draft}
                     entryPath="file"
-                    householdId={householdId}
                     availableBadges={availableBadges}
                     warning={warning}
                     existingRecipe={existingRecipe}
@@ -399,7 +392,6 @@ export function RecipeBuilder({
                   key={entryPath}
                   draft={draft}
                   entryPath="manual"
-                  householdId={householdId}
                   availableBadges={availableBadges}
                   existingRecipe={existingRecipe}
                   sourceCheckError={sourceCheckError}
@@ -421,7 +413,6 @@ export function RecipeBuilder({
 function RecipeEditor({
   draft,
   entryPath,
-  householdId,
   availableBadges,
   warning,
   existingRecipe,
@@ -434,7 +425,6 @@ function RecipeEditor({
 }: {
   draft: Draft;
   entryPath: EntryPath;
-  householdId: string;
   availableBadges: string[];
   warning?: string;
   existingRecipe: ExistingRecipeSummary | null;
@@ -453,7 +443,6 @@ function RecipeEditor({
 
   return (
     <form className="recipe-editor" action={saveAction}>
-      <input type="hidden" name="householdId" value={householdId} />
       {entryPath !== "manual" ? (
         <>
           <input type="hidden" name="sourceUrl" value={draft.sourceUrl ?? ""} />
@@ -535,8 +524,8 @@ function RecipeEditor({
         </div>
       </fieldset>
       <div className="editor-actions">
-        <button className="button" type="submit" disabled={saving}>
-          {saving ? "Saving…" : "Save to household"}
+          <button className="button" type="submit" disabled={saving}>
+          {saving ? "Saving…" : "Save recipe"}
         </button>
         <button className="text-button" type="button" onClick={onCancel}>
           Cancel
@@ -548,7 +537,6 @@ function RecipeEditor({
       )}
       {matchedRecipe && (
         <ExistingRecipeNotice
-          householdId={householdId}
           recipe={matchedRecipe}
           onOpen={onOpenExisting}
         />
@@ -558,21 +546,19 @@ function RecipeEditor({
 }
 
 function ExistingRecipeNotice({
-  householdId,
   recipe,
   onOpen,
 }: {
-  householdId: string;
   recipe: ExistingRecipeSummary;
   onOpen: () => void;
 }) {
-  const libraryUrl = `/?household=${encodeURIComponent(householdId)}`;
+  const libraryUrl = "/";
 
   return (
-    <p className="warning-note" role="status">
+      <p className="warning-note" role="status">
       {recipe.archived
         ? "This source is already in your archived recipes. "
-        : "This source is already in your household library. "}
+        : "This source is already in the recipe library. "}
       <Link href={`${libraryUrl}#recipe-${recipe.id}`} onClick={onOpen}>
         View “{recipe.title}”
       </Link>

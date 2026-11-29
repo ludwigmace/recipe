@@ -8,10 +8,16 @@ import {
   type PreparationStep,
   type Recipe,
 } from "@/lib/recipe-library";
-import { createLlmPreparationStepGenerator } from "@/lib/llm-recipe-extractor";
+import {
+  createLlmPreparationStepGenerator,
+  LlmPreparationStepError,
+} from "@/lib/llm-recipe-extractor";
 import type { ActionState, ExistingRecipeSummary } from "@/lib/action-state";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { createSupabaseRecipeStore } from "@/lib/supabase/recipe-store";
+import { createAuthService } from "@/lib/auth";
+import { getAvailableBadges, setAvailableBadges } from "@/lib/app-settings";
+import { getDatabase } from "@/lib/database";
+import { createSqliteRecipeStore } from "@/lib/sqlite-recipe-store";
+import { currentUser, endSession, startSession } from "@/lib/session";
 
 function field(formData: FormData, name: string): string {
   return String(formData.get(name) ?? "").trim();
@@ -36,114 +42,62 @@ function selectedBadges(formData: FormData): string[] {
   )];
 }
 
-async function validateRecipeBadges(
-  client: Awaited<ReturnType<typeof createSupabaseServerClient>>,
-  householdId: string,
-  badges: string[],
-  alreadyAssigned: string[] = [],
-): Promise<string | null> {
-  const { data, error } = await client
-    .from("households")
-    .select("available_badges")
-    .eq("id", householdId)
-    .maybeSingle();
-  if (error || !data) return "Could not load the household’s available badges.";
-  const allowed = new Set([
-    ...((data.available_badges as string[]) ?? []),
-    ...alreadyAssigned,
-  ]);
-  return badges.every((badge) => allowed.has(badge))
-    ? null
-    : "Choose badges from the available list in Settings.";
+function safeNextPath(value: string): string {
+  try {
+    const url = new URL(value, "http://reciperepo.local");
+    if (url.origin !== "http://reciperepo.local") return "/";
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return "/";
+  }
 }
 
-async function siteUrl(): Promise<string> {
-  return process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
-}
-
-async function currentUser(client: Awaited<ReturnType<typeof createSupabaseServerClient>>) {
-  const { data, error } = await client.auth.getUser();
-  return error ? null : data.user;
+function library() {
+  return createRecipeLibrary(createSqliteRecipeStore(getDatabase()));
 }
 
 export async function signInAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const email = field(formData, "email");
-  const password = field(formData, "password");
-  const inviteToken = field(formData, "inviteToken");
-  const client = await createSupabaseServerClient();
-  const { error } = await client.auth.signInWithPassword({ email, password });
-  if (error) return { error: error.message };
-  redirect(inviteToken ? `/?invite=${encodeURIComponent(inviteToken)}` : "/");
+  const username = field(formData, "username");
+  const password = rawField(formData, "password");
+  const user = createAuthService(getDatabase()).authenticate(username, password);
+  if (!user) {
+    return { error: "The username or password is incorrect, or sign-in is temporarily locked." };
+  }
+  await startSession(user.id);
+  redirect(safeNextPath(field(formData, "next")));
 }
 
 export async function signUpAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  const username = field(formData, "username");
   const email = field(formData, "email");
-  const password = field(formData, "password");
-  const inviteToken = field(formData, "inviteToken");
-  const origin = await siteUrl();
-  const next = inviteToken ? `/?invite=${encodeURIComponent(inviteToken)}` : "/";
-  const client = await createSupabaseServerClient();
-  const { data, error } = await client.auth.signUp({
-    email,
-    password,
-    options: { emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(next)}` },
-  });
-  if (error) return { error: error.message };
-  if (!data.session) {
-    return { message: "Check your email to finish creating your account, then sign in." };
+  const password = rawField(formData, "password");
+  try {
+    const user = createAuthService(getDatabase()).register(username, email, password);
+    await startSession(user.id);
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Could not create your account.",
+    };
   }
-  redirect(next);
+  redirect(safeNextPath(field(formData, "next")));
 }
 
 export async function signOutAction(): Promise<void> {
-  const client = await createSupabaseServerClient();
-  await client.auth.signOut();
+  await endSession();
   redirect("/");
 }
 
-export async function createHouseholdAction(
+export async function updateAvailableBadgesAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const name = field(formData, "name");
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before creating a household." };
-
-  const { error } = await client.rpc("create_household", { p_name: name });
-  if (error) return { error: error.message };
-  revalidatePath("/");
-  return { message: "Household created." };
-}
-
-export async function renameHouseholdAction(
-  _previous: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const householdId = field(formData, "householdId");
-  const name = field(formData, "name");
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before renaming a household." };
-
-  const { error } = await client.rpc("rename_household", {
-    p_household_id: householdId,
-    p_name: name,
-  });
-  if (error) return { error: error.message };
-  revalidatePath("/");
-  return { message: "Household name updated." };
-}
-
-export async function updateHouseholdBadgesAction(
-  _previous: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const householdId = field(formData, "householdId");
+  if (!(await currentUser())) return { error: "Sign in before changing recipe badges." };
   const availableBadges = lines(field(formData, "badges"))
     .map((badge) => badge.toLowerCase())
     .filter((badge, index, all) => all.indexOf(badge) === index);
@@ -151,126 +105,35 @@ export async function updateHouseholdBadgesAction(
   if (availableBadges.some((badge) => badge.length > 32)) {
     return { error: "Each badge must be 32 characters or fewer." };
   }
-
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before managing badges." };
-
-  const { error } = await client.rpc("update_household_badges", {
-    p_household_id: householdId,
-    p_badges: availableBadges,
-  });
-  if (error) return { error: error.message };
+  setAvailableBadges(getDatabase(), availableBadges);
   revalidatePath("/");
   revalidatePath("/settings");
   return { message: "Available badges updated." };
-}
-
-export async function updateAccountEmailAction(
-  _previous: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const email = field(formData, "email");
-  const householdId = field(formData, "householdId");
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before changing your email." };
-
-  const next = `/settings?household=${encodeURIComponent(householdId)}`;
-  const emailRedirectTo =
-    `${await siteUrl()}/auth/callback?next=${encodeURIComponent(next)}`;
-  const { error } = await client.auth.updateUser(
-    { email },
-    { emailRedirectTo },
-  );
-  if (error) return { error: error.message };
-  revalidatePath("/settings");
-  return {
-    message: "Check your current and new email addresses to confirm the change.",
-  };
-}
-
-export async function updateAccountPasswordAction(
-  _previous: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const currentPassword = rawField(formData, "currentPassword");
-  const password = rawField(formData, "password");
-  const passwordConfirmation = rawField(formData, "passwordConfirmation");
-  const client = await createSupabaseServerClient();
-  const user = await currentUser(client);
-  if (!user?.email) return { error: "Sign in before changing your password." };
-  if (!currentPassword) return { error: "Enter your current password." };
-  if (password.length < 8) return { error: "Use at least 8 characters for your new password." };
-  if (password !== passwordConfirmation) {
-    return { error: "The new passwords do not match." };
-  }
-
-  const { error: signInError } = await client.auth.signInWithPassword({
-    email: user.email,
-    password: currentPassword,
-  });
-  if (signInError) return { error: "Your current password is incorrect." };
-
-  const { error } = await client.auth.updateUser({ password });
-  if (error) return { error: error.message };
-  revalidatePath("/settings");
-  return { message: "Password updated." };
-}
-
-export async function createInviteAction(
-  _previous: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const householdId = field(formData, "householdId");
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before inviting a member." };
-
-  const { data: token, error } = await client.rpc("create_household_invite", {
-    p_household_id: householdId,
-  });
-  if (error || !token) return { error: error?.message ?? "Could not create an invitation." };
-  return { inviteUrl: `${await siteUrl()}/?invite=${encodeURIComponent(token)}` };
-}
-
-export async function acceptInviteAction(
-  _previous: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const token = field(formData, "token");
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before accepting an invitation." };
-
-  const { error } = await client.rpc("accept_household_invite", { p_token: token });
-  if (error) return { error: error.message };
-  revalidatePath("/");
-  redirect("/");
 }
 
 export async function saveRecipeAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const householdId = field(formData, "householdId");
-  const client = await createSupabaseServerClient();
-  const user = await currentUser(client);
+  const user = await currentUser();
   if (!user) return { error: "Sign in before saving a recipe." };
 
   const badges = selectedBadges(formData);
-  const badgeError = await validateRecipeBadges(client, householdId, badges);
-  if (badgeError) return { error: badgeError };
+  const allowedBadges = new Set(getAvailableBadges(getDatabase()));
+  if (!badges.every((badge) => allowedBadges.has(badge))) {
+    return { error: "Choose badges from the available list in Settings." };
+  }
 
   let saved: Recipe;
   try {
-    const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-    const draft = {
-      householdId,
+    const result = await library().save({
       actorId: user.id,
       title: field(formData, "title"),
       ingredients: lines(field(formData, "ingredients")),
       method: lines(field(formData, "method")),
       sourceUrl: field(formData, "sourceUrl") || null,
       badges,
-    };
-    const result = await library.save(draft);
+    });
     if (result.wasDuplicate) {
       revalidatePath("/");
       return {
@@ -286,33 +149,31 @@ export async function saveRecipeAction(
     return { error: error instanceof Error ? error.message : "Could not save the recipe." };
   }
   revalidatePath("/");
-  redirect(`/?household=${encodeURIComponent(householdId)}#recipe-${saved.id}`);
+  redirect(`/#recipe-${saved.id}`);
 }
 
 export async function updateRecipeBadgesAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before updating recipe badges." };
-
-  const householdId = field(formData, "householdId");
+  if (!(await currentUser())) return { error: "Sign in before updating recipe badges." };
   const recipeId = field(formData, "recipeId");
   const badges = selectedBadges(formData);
-  const library = createRecipeLibrary(createSupabaseRecipeStore(client));
+  const recipeLibrary = library();
 
   try {
-    const current = await library.findById({ householdId, recipeId });
+    const current = await recipeLibrary.findById({
+      recipeId,
+    });
     if (!current) return { error: "Recipe not found." };
-    const badgeError = await validateRecipeBadges(
-      client,
-      householdId,
+    const allowed = new Set([...getAvailableBadges(getDatabase()), ...current.badges]);
+    if (!badges.every((badge) => allowed.has(badge))) {
+      return { error: "Choose badges from the available list in Settings." };
+    }
+    await recipeLibrary.setBadges({
+      recipeId,
       badges,
-      current.badges,
-    );
-    if (badgeError) return { error: badgeError };
-
-    await library.setBadges({ householdId, recipeId, badges });
+    });
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Could not update recipe badges." };
   }
@@ -323,14 +184,12 @@ export async function updateRecipeBadgesAction(
 }
 
 export async function findRecipeBySourceAction(
-  householdId: string,
   sourceUrl: string,
 ): Promise<ExistingRecipeSummary | null> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return null;
-
-  const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-  const recipe = await library.findBySource({ householdId, sourceUrl });
+  if (!(await currentUser())) return null;
+  const recipe = await library().findBySource({
+    sourceUrl,
+  });
   return recipe
     ? {
         id: recipe.id,
@@ -344,18 +203,17 @@ export async function editRecipeAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before editing a recipe." };
-  const householdId = field(formData, "householdId");
+  if (!(await currentUser())) return { error: "Sign in before editing a recipe." };
+  const recipeId = field(formData, "recipeId");
   const badges = selectedBadges(formData);
-  const badgeError = await validateRecipeBadges(client, householdId, badges);
-  if (badgeError) return { error: badgeError };
+  const allowedBadges = new Set(getAvailableBadges(getDatabase()));
+  if (!badges.every((badge) => allowedBadges.has(badge))) {
+    return { error: "Choose badges from the available list in Settings." };
+  }
 
   try {
-    const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-    await library.edit({
-      householdId,
-      recipeId: field(formData, "recipeId"),
+    await library().edit({
+      recipeId,
       title: field(formData, "title"),
       ingredients: lines(field(formData, "ingredients")),
       method: lines(field(formData, "method")),
@@ -365,25 +223,27 @@ export async function editRecipeAction(
     return { error: error instanceof Error ? error.message : "Could not update the recipe." };
   }
   revalidatePath("/");
-  return { message: "Recipe updated for the household." };
+  revalidatePath(`/recipes/${encodeURIComponent(recipeId)}`);
+  return { message: "Recipe updated." };
 }
 
 export async function savePreparationStepsAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) {
+  if (!(await currentUser())) {
     return { error: "Sign in before saving preparation steps." };
   }
 
-  const householdId = field(formData, "householdId");
   const recipeId = field(formData, "recipeId");
-  let preparationSteps: PreparationStep[];
   try {
-    preparationSteps = JSON.parse(field(formData, "preparationSteps")) as PreparationStep[];
-    const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-    await library.setPreparationSteps({ householdId, recipeId, preparationSteps });
+    const preparationSteps = JSON.parse(
+      field(formData, "preparationSteps"),
+    ) as PreparationStep[];
+    await library().setPreparationSteps({
+      recipeId,
+      preparationSteps,
+    });
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : "Could not save preparation steps.",
@@ -394,23 +254,36 @@ export async function savePreparationStepsAction(
 }
 
 export async function generatePreparationStepsAction(input: {
-  householdId: string;
   recipeId: string;
 }): Promise<{ steps?: PreparationStep[]; error?: string }> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) {
+  if (!(await currentUser())) {
     return { error: "Sign in before generating preparation steps." };
   }
 
   try {
-    const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-    const recipe = await library.findById(input);
+    const recipe = await library().findById({
+      recipeId: input.recipeId,
+    });
     if (!recipe) return { error: "Recipe not found." };
     const steps = normalizePreparationSteps(
       await createLlmPreparationStepGenerator()(recipe),
     );
     return { steps };
   } catch (error) {
+    if (error instanceof LlmPreparationStepError) {
+      console.error(
+        `[recipe-preparation] generation failed: ${error.name} ` +
+          `(stage=${error.stage}): ${error.message}` +
+          (error.status === undefined ? "" : ` [status=${error.status}]`) +
+          (error.cause instanceof Error ? ` [cause=${error.cause.name}]` : ""),
+      );
+    } else {
+      console.error(
+        `[recipe-preparation] generation failed: ${
+          error instanceof Error ? error.name : "Unknown error"
+        }`,
+      );
+    }
     return {
       error: error instanceof Error
         ? error.message
@@ -423,17 +296,12 @@ export async function removePreparationStepsAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) {
+  if (!(await currentUser())) {
     return { error: "Sign in before removing preparation steps." };
   }
-
-  const householdId = field(formData, "householdId");
   const recipeId = field(formData, "recipeId");
   try {
-    const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-    await library.setPreparationSteps({
-      householdId,
+    await library().setPreparationSteps({
       recipeId,
       preparationSteps: null,
     });
@@ -450,13 +318,9 @@ export async function archiveRecipeAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before archiving a recipe." };
-
+  if (!(await currentUser())) return { error: "Sign in before archiving a recipe." };
   try {
-    const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-    await library.archive({
-      householdId: field(formData, "householdId"),
+    await library().archive({
       recipeId: field(formData, "recipeId"),
     });
   } catch (error) {
@@ -470,13 +334,9 @@ export async function restoreRecipeAction(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const client = await createSupabaseServerClient();
-  if (!(await currentUser(client))) return { error: "Sign in before restoring a recipe." };
-
+  if (!(await currentUser())) return { error: "Sign in before restoring a recipe." };
   try {
-    const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-    await library.restore({
-      householdId: field(formData, "householdId"),
+    await library().restore({
       recipeId: field(formData, "recipeId"),
     });
   } catch (error) {

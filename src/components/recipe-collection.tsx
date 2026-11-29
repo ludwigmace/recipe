@@ -7,21 +7,21 @@ import { RecipeSourceLink } from "./recipe-source-link";
 import { RestoreRecipeForm } from "./recipe-forms";
 
 interface Props {
-  householdId: string;
   availableBadges: string[];
   recipes: Recipe[];
   archivedRecipes: Recipe[];
   query: string;
   showAll: boolean;
+  canEdit: boolean;
 }
 
 export function RecipeCollection({
-  householdId,
   availableBadges,
   recipes,
   archivedRecipes,
   query,
   showAll,
+  canEdit,
 }: Props) {
   const [search, setSearch] = useState(query);
   const [selectedBadges, setSelectedBadges] = useState<Set<string>>(new Set());
@@ -45,10 +45,11 @@ export function RecipeCollection({
     ? visibleRecipes
     : newestRecipes.slice(0, 6);
   const collectionHref = (all: boolean) => {
-    const params = new URLSearchParams({ household: householdId });
+    const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (all) params.set("all", "1");
-    return `/?${params.toString()}`;
+    const searchParams = params.toString();
+    return searchParams ? `/?${searchParams}` : "/";
   };
 
   return (
@@ -65,7 +66,6 @@ export function RecipeCollection({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
-            <input type="hidden" name="household" value={householdId} />
             {showAll && <input type="hidden" name="all" value="1" />}
             <button className="sr-only" type="submit" tabIndex={-1}>Apply search</button>
           </form>
@@ -126,7 +126,7 @@ export function RecipeCollection({
               >
                 <Link
                   className="recipe-card-main-link"
-                  href={`/recipes/${encodeURIComponent(recipe.id)}?household=${encodeURIComponent(householdId)}`}
+                  href={`/recipes/${encodeURIComponent(recipe.id)}`}
                 >
                   <div className="recipe-card-content">
                     <h3>{recipe.title}</h3>
@@ -190,7 +190,7 @@ export function RecipeCollection({
                     </p>
                   )}
                 </div>
-                <RestoreRecipeForm householdId={householdId} recipeId={recipe.id} />
+                {canEdit && <RestoreRecipeForm recipeId={recipe.id} />}
               </div>
             ))}
           </div>

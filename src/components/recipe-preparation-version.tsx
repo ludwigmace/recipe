@@ -6,51 +6,35 @@ import {
   removePreparationStepsAction,
   savePreparationStepsAction,
 } from "@/app/actions";
-import type { PreparationStep, Recipe } from "@/lib/recipe-library";
+import type {
+  PreparationStep,
+  PreparationStepIngredient,
+  Recipe,
+} from "@/lib/recipe-library";
 import type { ActionState } from "@/lib/action-state";
-
-type StepDraft = {
-  title: string;
-  ingredients: string;
-  method: string;
-};
-
-function toDrafts(steps: PreparationStep[]): StepDraft[] {
-  return steps.map((step) => ({
-    title: step.title,
-    ingredients: step.ingredients.join("\n"),
-    method: step.method.join("\n"),
-  }));
-}
-
-function toPreparationSteps(steps: StepDraft[]): PreparationStep[] {
-  return steps.map((step) => ({
-    title: step.title.trim(),
-    ingredients: step.ingredients
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean),
-    method: step.method
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean),
-  }));
-}
+import {
+  draftsToPreparationSteps,
+  preparationStepsToDrafts,
+  preparationStepIngredient,
+  type PreparationStepDraft,
+} from "@/lib/preparation-step-draft";
+import { PreparationStepIngredientEditor } from "./preparation-step-ingredient-editor";
+import { PreparationStepIngredientLabel } from "./preparation-step-ingredient-label";
 
 export function RecipePreparationVersion({
-  householdId,
   recipe,
+  canEdit,
 }: {
-  householdId: string;
   recipe: Recipe;
+  canEdit: boolean;
 }) {
   const [selectedVersion, setSelectedVersion] = useState<"original" | "steps">("original");
   const [hasPreparationSteps, setHasPreparationSteps] = useState(
     recipe.preparationSteps !== null,
   );
   const [editing, setEditing] = useState(false);
-  const [steps, setSteps] = useState<StepDraft[]>(
-    recipe.preparationSteps ? toDrafts(recipe.preparationSteps) : [],
+  const [steps, setSteps] = useState<PreparationStepDraft[]>(
+    recipe.preparationSteps ? preparationStepsToDrafts(recipe.preparationSteps) : [],
   );
   const [savedSteps, setSavedSteps] = useState<PreparationStep[] | null>(
     recipe.preparationSteps,
@@ -59,7 +43,16 @@ export function RecipePreparationVersion({
   const [generationError, setGenerationError] = useState("");
 
   function beginManualEntry() {
-    setSteps([{ title: "Step 1", ingredients: "", method: "" }]);
+    setSteps([{
+      title: "Step 1",
+      ingredients: [{
+        text: "",
+        sourceText: null,
+        needsReview: false,
+        reviewed: false,
+      }],
+      method: "",
+    }]);
     setGenerationError("");
     setEditing(true);
   }
@@ -69,14 +62,13 @@ export function RecipePreparationVersion({
     setGenerating(true);
     try {
       const result = await generatePreparationStepsAction({
-        householdId,
         recipeId: recipe.id,
       });
       if (result.error || !result.steps) {
         setGenerationError(result.error ?? "Could not generate preparation steps.");
         return;
       }
-      setSteps(toDrafts(result.steps));
+      setSteps(preparationStepsToDrafts(result.steps));
       setEditing(true);
     } catch {
       setGenerationError("Could not generate preparation steps.");
@@ -89,7 +81,7 @@ export function RecipePreparationVersion({
     async (previous, formData) => {
       const result = await savePreparationStepsAction(previous, formData);
       if (result.message) {
-        setSavedSteps(toPreparationSteps(steps));
+        setSavedSteps(draftsToPreparationSteps(steps));
         setHasPreparationSteps(true);
         setEditing(false);
       }
@@ -112,10 +104,39 @@ export function RecipePreparationVersion({
     {},
   );
 
-  function updateStep(index: number, key: keyof StepDraft, value: string) {
+  function updateStep(index: number, key: "title" | "method", value: string) {
     setSteps((current) =>
       current.map((step, stepIndex) =>
         stepIndex === index ? { ...step, [key]: value } : step,
+      ),
+    );
+  }
+
+  function updateIngredient(
+    stepIndex: number,
+    ingredientIndex: number,
+    changes: Partial<Pick<PreparationStepIngredient, "text" | "reviewed">>,
+  ) {
+    setSteps((current) =>
+      current.map((step, index) =>
+        index === stepIndex
+          ? {
+              ...step,
+              ingredients: step.ingredients.map((ingredient, itemIndex) =>
+                itemIndex === ingredientIndex
+                  ? {
+                      ...ingredient,
+                      ...changes,
+                      ...(changes.text !== undefined &&
+                        ingredient.needsReview &&
+                        changes.reviewed === undefined && {
+                          reviewed: false,
+                        }),
+                    }
+                  : ingredient,
+              ),
+            }
+          : step,
       ),
     );
   }
@@ -126,9 +147,15 @@ export function RecipePreparationVersion({
         stepIndex === index
           ? {
               ...step,
-              ingredients: [step.ingredients.trimEnd(), ingredient]
-                .filter(Boolean)
-                .join("\n"),
+              ingredients: [
+                ...step.ingredients,
+                {
+                  text: ingredient,
+                  sourceText: ingredient,
+                  needsReview: false,
+                  reviewed: false,
+                },
+              ],
             }
           : step,
       ),
@@ -192,19 +219,21 @@ export function RecipePreparationVersion({
           {!hasPreparationSteps && !editing ? (
             <div className="preparation-empty">
               <p>This recipe doesn’t have a preparation-step version yet.</p>
-              <div className="preparation-version-actions">
-                <button className="button button-small" type="button" onClick={beginManualEntry}>
-                  Build manually
-                </button>
-                <button
-                  className="button button-small button-quiet"
-                  type="button"
-                  onClick={generateSteps}
-                  disabled={generating}
-                >
-                  {generating ? "Generating…" : "Generate with AI"}
-                </button>
-              </div>
+              {canEdit && (
+                <div className="preparation-version-actions">
+                  <button className="button button-small" type="button" onClick={beginManualEntry}>
+                    Build manually
+                  </button>
+                  <button
+                    className="button button-small button-quiet"
+                    type="button"
+                    onClick={generateSteps}
+                    disabled={generating}
+                  >
+                    {generating ? "Generating…" : "Generate with AI"}
+                  </button>
+                </div>
+              )}
             </div>
           ) : editing ? (
             <div className="preparation-editor">
@@ -215,12 +244,11 @@ export function RecipePreparationVersion({
                 </p>
               </div>
               <form action={saveAction}>
-                <input type="hidden" name="householdId" value={householdId} />
                 <input type="hidden" name="recipeId" value={recipe.id} />
                 <input
                   type="hidden"
                   name="preparationSteps"
-                  value={JSON.stringify(toPreparationSteps(steps))}
+                  value={JSON.stringify(draftsToPreparationSteps(steps))}
                 />
                 <div className="preparation-step-editor-list">
                   {steps.map((step, index) => (
@@ -235,15 +263,58 @@ export function RecipePreparationVersion({
                           required
                         />
                       </label>
-                      <label>
-                        Ingredients for this step
-                        <textarea
-                          value={step.ingredients}
-                          onChange={(event) => updateStep(index, "ingredients", event.target.value)}
-                          placeholder="One ingredient per line"
-                          rows={3}
-                        />
-                      </label>
+                      <div className="preparation-step-ingredient-editor">
+                        <h3>Ingredients for this step</h3>
+                        {step.ingredients.map((ingredient, ingredientIndex) => (
+                          <PreparationStepIngredientEditor
+                            key={ingredientIndex}
+                            ingredient={ingredient}
+                            onChange={(changes) =>
+                              updateIngredient(index, ingredientIndex, changes)
+                            }
+                            onRemove={() =>
+                              setSteps((current) =>
+                                current.map((currentStep, currentIndex) =>
+                                  currentIndex === index
+                                    ? {
+                                        ...currentStep,
+                                        ingredients: currentStep.ingredients.filter(
+                                          (_, itemIndex) => itemIndex !== ingredientIndex,
+                                        ),
+                                      }
+                                    : currentStep,
+                                ),
+                              )
+                            }
+                          />
+                        ))}
+                        <button
+                          className="text-button"
+                          type="button"
+                          onClick={() =>
+                            setSteps((current) =>
+                              current.map((currentStep, currentIndex) =>
+                                currentIndex === index
+                                  ? {
+                                      ...currentStep,
+                                      ingredients: [
+                                        ...currentStep.ingredients,
+                                        {
+                                          text: "",
+                                          sourceText: null,
+                                          needsReview: false,
+                                          reviewed: false,
+                                        },
+                                      ],
+                                    }
+                                  : currentStep,
+                              ),
+                            )
+                          }
+                        >
+                          Add ingredient
+                        </button>
+                      </div>
                       <details className="preparation-ingredient-options">
                         <summary>Add an ingredient from Original</summary>
                         <div>
@@ -297,7 +368,7 @@ export function RecipePreparationVersion({
                         ...current,
                         {
                           title: `Step ${current.length + 1}`,
-                          ingredients: "",
+                          ingredients: [],
                           method: "",
                         },
                       ])
@@ -324,9 +395,8 @@ export function RecipePreparationVersion({
                 {saveState.error && <p className="inline-error" role="alert">{saveState.error}</p>}
                 {generationError && <p className="inline-error" role="alert">{generationError}</p>}
               </form>
-              {hasPreparationSteps && (
+              {canEdit && hasPreparationSteps && (
                 <form action={removeAction}>
-                  <input type="hidden" name="householdId" value={householdId} />
                   <input type="hidden" name="recipeId" value={recipe.id} />
                   <button className="text-button" type="submit" disabled={removing}>
                     {removing ? "Removing…" : "Remove step version"}
@@ -337,19 +407,21 @@ export function RecipePreparationVersion({
             </div>
           ) : (
             <div className="preparation-version-content">
-              <div className="preparation-version-actions">
-                <button className="button button-small button-quiet" type="button" onClick={() => setEditing(true)}>
-                  Edit step version
-                </button>
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={generateSteps}
-                  disabled={generating}
-                >
-                  {generating ? "Generating…" : "Regenerate with AI"}
-                </button>
-              </div>
+              {canEdit && (
+                <div className="preparation-version-actions">
+                  <button className="button button-small button-quiet" type="button" onClick={() => setEditing(true)}>
+                    Edit step version
+                  </button>
+                  <button
+                    className="text-button"
+                    type="button"
+                    onClick={generateSteps}
+                    disabled={generating}
+                  >
+                    {generating ? "Generating…" : "Regenerate with AI"}
+                  </button>
+                </div>
+              )}
               {generationError && <p className="inline-error" role="alert">{generationError}</p>}
               {savedSteps?.map((step, index) => (
                 <section className="preparation-step" key={`${index}-${step.title}`}>
@@ -359,9 +431,15 @@ export function RecipePreparationVersion({
                       <div>
                         <h3>Ingredients</h3>
                         <ul>
-                          {step.ingredients.map((ingredient, ingredientIndex) => (
-                            <li key={`${ingredientIndex}-${ingredient}`}>{ingredient}</li>
-                          ))}
+                          {step.ingredients.map((value, ingredientIndex) => {
+                            const ingredient = preparationStepIngredient(value);
+                            return (
+                              <li key={`${ingredientIndex}-${ingredient.text}`}>
+                                {ingredient.text}
+                                <PreparationStepIngredientLabel ingredient={ingredient} />
+                              </li>
+                            );
+                          })}
                         </ul>
                       </div>
                     )}

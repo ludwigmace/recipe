@@ -105,6 +105,7 @@ describe("RecipeFileExtractor", () => {
   });
 
   it("identifies PDF text-reading failures separately from recipe extraction failures", async () => {
+    const extractionFailure = new Error("LLM request failed");
     const pdfExtractor = createRecipeFileExtractor(
       async () => completeRecipe,
       async () => {
@@ -112,12 +113,16 @@ describe("RecipeFileExtractor", () => {
       },
     );
     const recipeExtractor = createRecipeFileExtractor(async () => {
-      throw new Error("LLM request failed");
+      throw extractionFailure;
     });
 
     await expect(pdfExtractor.extract("recipe.pdf", "application/pdf", bytes("%PDF-1.7")))
       .rejects.toMatchObject({ name: "RecipeFileImportError", stage: "pdf-text" });
     await expect(recipeExtractor.extract("recipe.txt", "text/plain", bytes("recipe text")))
-      .rejects.toMatchObject({ name: "RecipeFileImportError", stage: "recipe-extraction" });
+      .rejects.toMatchObject({
+        name: "RecipeFileImportError",
+        stage: "recipe-extraction",
+        cause: extractionFailure,
+      });
   });
 });

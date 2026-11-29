@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createLlmRecipeExtractor } from "@/lib/llm-recipe-extractor";
 import { createRecipeExtractor } from "@/lib/recipe-extractor";
 import { createSafePageFetcher } from "@/lib/safe-page-fetcher";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { currentUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -13,24 +13,10 @@ const requestSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const client = await createSupabaseServerClient();
-  const { data } = await client.auth.getUser();
-  if (!data.user) {
+  if (!(await currentUser())) {
     return NextResponse.json(
       { recipe: null, warning: "Sign in before importing a recipe." },
       { status: 401 },
-    );
-  }
-  const { data: membership } = await client
-    .from("household_members")
-    .select("household_id")
-    .eq("user_id", data.user.id)
-    .limit(1)
-    .maybeSingle();
-  if (!membership) {
-    return NextResponse.json(
-      { recipe: null, warning: "Create or join a household before importing recipes." },
-      { status: 403 },
     );
   }
 

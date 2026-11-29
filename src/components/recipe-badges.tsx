@@ -5,13 +5,13 @@ import { updateRecipeBadgesAction } from "@/app/actions";
 import type { Recipe } from "@/lib/recipe-library";
 
 export function RecipeBadges({
-  householdId,
   recipe,
   availableBadges,
+  canEdit,
 }: {
-  householdId: string;
   recipe: Recipe;
   availableBadges: string[];
+  canEdit: boolean;
 }) {
   const [state, action, pending] = useActionState(updateRecipeBadgesAction, {});
   const [open, setOpen] = useState(false);
@@ -21,15 +21,17 @@ export function RecipeBadges({
     <section className="recipe-badges-section" aria-labelledby="recipe-badges-title">
       <div className="recipe-badges-heading">
         <h2 id="recipe-badges-title">Badges</h2>
-        <button
-          className="badge-add-button"
-          type="button"
-          aria-label={open ? "Close badge picker" : "Add a badge"}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {open ? "×" : "+"}
-        </button>
+        {canEdit && (
+          <button
+            className="badge-add-button"
+            type="button"
+            aria-label={open ? "Close badge picker" : "Add a badge"}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "×" : "+"}
+          </button>
+        )}
       </div>
       {recipe.badges.length > 0 ? (
         <div className="recipe-meta">
@@ -38,9 +40,8 @@ export function RecipeBadges({
       ) : (
         <p className="field-note">No badges yet.</p>
       )}
-      {open && (
+      {open && canEdit && (
         <form className="recipe-badge-form" action={action}>
-          <input type="hidden" name="householdId" value={householdId} />
           <input type="hidden" name="recipeId" value={recipe.id} />
           {badgeOptions.length > 0 ? (
             <fieldset className="badge-picker">
@@ -62,7 +63,7 @@ export function RecipeBadges({
           ) : (
             <p className="field-note">
               Add available badges in{" "}
-              <a href={`/settings?household=${encodeURIComponent(householdId)}`}>Settings</a>.
+              <a href="/settings">Settings</a>.
             </p>
           )}
           <button className="button button-small" type="submit" disabled={pending || badgeOptions.length === 0}>

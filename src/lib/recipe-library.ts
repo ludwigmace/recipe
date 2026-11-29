@@ -1,5 +1,4 @@
 export interface RecipeDraft {
-  householdId: string;
   actorId: string;
   title: string;
   ingredients: string[];
@@ -10,8 +9,23 @@ export interface RecipeDraft {
 
 export interface PreparationStep {
   title: string;
-  ingredients: string[];
+  ingredients: PreparationStepIngredientInput[];
   method: string[];
+}
+
+export interface PreparationStepIngredient {
+  text: string;
+  sourceText: string | null;
+  needsReview: boolean;
+  reviewed: boolean;
+}
+
+export type PreparationStepIngredientInput =
+  | string
+  | PreparationStepIngredient;
+
+export interface NormalizedPreparationStep extends Omit<PreparationStep, "ingredients"> {
+  ingredients: PreparationStepIngredient[];
 }
 
 export interface Recipe extends RecipeDraft {
@@ -24,13 +38,12 @@ export interface Recipe extends RecipeDraft {
 }
 
 export interface RecipeStore {
-  findBySource(householdId: string, sourceUrl: string): Promise<Recipe | null>;
-  findById(householdId: string, recipeId: string): Promise<Recipe | null>;
-  search(householdId: string, query: string): Promise<Recipe[]>;
-  listArchived(householdId: string): Promise<Recipe[]>;
+  findBySource(sourceUrl: string): Promise<Recipe | null>;
+  findById(recipeId: string): Promise<Recipe | null>;
+  search(query: string): Promise<Recipe[]>;
+  listArchived(): Promise<Recipe[]>;
   insert(recipe: Recipe): Promise<Recipe>;
   update(
-    householdId: string,
     recipeId: string,
     changes: Partial<
       Pick<
@@ -55,21 +68,18 @@ export interface RecipeSaveResult {
 export interface RecipeLibrary {
   save(draft: RecipeDraft): Promise<RecipeSaveResult>;
   findBySource(input: {
-    householdId: string;
     sourceUrl: string;
   }): Promise<Recipe | null>;
-  findById(input: { householdId: string; recipeId: string }): Promise<Recipe | null>;
-  search(input: { householdId: string; query: string }): Promise<Recipe[]>;
-  listArchived(input: { householdId: string }): Promise<Recipe[]>;
-  archive(input: { householdId: string; recipeId: string }): Promise<Recipe>;
-  restore(input: { householdId: string; recipeId: string }): Promise<Recipe>;
+  findById(input: { recipeId: string }): Promise<Recipe | null>;
+  search(input: { query: string }): Promise<Recipe[]>;
+  listArchived(): Promise<Recipe[]>;
+  archive(input: { recipeId: string }): Promise<Recipe>;
+  restore(input: { recipeId: string }): Promise<Recipe>;
   setBadges(input: {
-    householdId: string;
     recipeId: string;
     badges: string[];
   }): Promise<Recipe>;
   edit(input: {
-    householdId: string;
     recipeId: string;
     title: string;
     ingredients: string[];
@@ -77,7 +87,6 @@ export interface RecipeLibrary {
     badges?: string[];
   }): Promise<Recipe>;
   setPreparationSteps(input: {
-    householdId: string;
     recipeId: string;
     preparationSteps: PreparationStep[] | null;
   }): Promise<Recipe>;
@@ -116,13 +125,40 @@ function requireRecipeContent(input: {
 
 export function normalizePreparationSteps(
   steps: PreparationStep[],
-): PreparationStep[] {
+): NormalizedPreparationStep[] {
   if (!steps.length || steps.length > 50) {
     throw new Error("A step version must contain between 1 and 50 steps");
   }
   const normalized = steps.map((step) => ({
     title: step.title.trim(),
-    ingredients: step.ingredients.map((item) => item.trim()).filter(Boolean),
+    ingredients: step.ingredients
+      .map((item) => {
+        if (typeof item === "string") {
+          return {
+            text: item.trim(),
+            sourceText: null,
+            needsReview: false,
+            reviewed: false,
+          };
+        }
+        if (
+          !item ||
+          typeof item !== "object" ||
+          typeof item.text !== "string" ||
+          (item.sourceText !== null && typeof item.sourceText !== "string") ||
+          typeof item.needsReview !== "boolean" ||
+          typeof item.reviewed !== "boolean"
+        ) {
+          throw new Error("Each step ingredient needs valid text and review metadata");
+        }
+        return {
+          text: item.text.trim(),
+          sourceText: item.sourceText?.trim() || null,
+          needsReview: item.needsReview,
+          reviewed: item.reviewed,
+        };
+      })
+      .filter((item) => item.text),
     method: step.method.map((item) => item.trim()).filter(Boolean),
   }));
   if (normalized.some((step) => !step.title || step.title.length > 100)) {
@@ -131,7 +167,11 @@ export function normalizePreparationSteps(
   if (normalized.some((step) => !step.method.length || step.method.some((item) => item.length > 2000))) {
     throw new Error("Each preparation step needs instructions of at most 2,000 characters");
   }
-  if (normalized.some((step) => step.ingredients.some((item) => item.length > 500))) {
+  if (normalized.some((step) =>
+    step.ingredients.some((item) =>
+      item.text.length > 500 || (item.sourceText?.length ?? 0) > 500,
+    )
+  )) {
     throw new Error("Each step ingredient must be 500 characters or fewer");
   }
   const ingredientCount = normalized.reduce(
@@ -157,7 +197,7 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
     const now = new Date().toISOString();
     return {
       recipe: requireRecipe(
-        await store.update(recipe.householdId, recipe.id, {
+        await store.update(recipe.id, {
           archivedAt: null,
           updatedAt: now,
         }),
@@ -170,7 +210,7 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
     async save(draft) {
       const sourceUrl = canonicalizeSourceUrl(draft.sourceUrl);
       const existing = sourceUrl
-        ? await store.findBySource(draft.householdId, sourceUrl)
+        ? await store.findBySource(sourceUrl)
         : null;
       if (existing?.archivedAt) return restoreArchivedDuplicate(existing);
       if (existing) return { recipe: existing, wasDuplicate: true };
@@ -191,7 +231,7 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
         return { recipe: await store.insert(recipe), wasDuplicate: false };
       } catch (error) {
         if (!sourceUrl) throw error;
-        const winner = await store.findBySource(draft.householdId, sourceUrl);
+        const winner = await store.findBySource(sourceUrl);
         if (!winner) throw error;
         if (winner.archivedAt === null) {
           return { recipe: winner, wasDuplicate: true };
@@ -200,64 +240,64 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
       }
     },
 
-    async findBySource({ householdId, sourceUrl }) {
+    async findBySource({ sourceUrl }) {
       const canonicalUrl = canonicalizeSourceUrl(sourceUrl);
       return canonicalUrl
-        ? store.findBySource(householdId, canonicalUrl)
+        ? store.findBySource(canonicalUrl)
         : null;
     },
 
-    async findById({ householdId, recipeId }) {
-      return store.findById(householdId, recipeId);
+    async findById({ recipeId }) {
+      return store.findById(recipeId);
     },
 
-    async search({ householdId, query }) {
-      return store.search(householdId, query.trim());
+    async search({ query }) {
+      return store.search(query.trim());
     },
 
-    async listArchived({ householdId }) {
-      return store.listArchived(householdId);
+    async listArchived() {
+      return store.listArchived();
     },
 
-    async archive({ householdId, recipeId }) {
-      requireRecipe(await store.findById(householdId, recipeId));
+    async archive({ recipeId }) {
+      requireRecipe(await store.findById(recipeId));
       const now = new Date().toISOString();
       return requireRecipe(
-        await store.update(householdId, recipeId, {
+        await store.update(recipeId, {
           archivedAt: now,
           updatedAt: now,
         }),
       );
     },
 
-    async restore({ householdId, recipeId }) {
-      requireRecipe(await store.findById(householdId, recipeId));
+    async restore({ recipeId }) {
+      requireRecipe(await store.findById(recipeId));
       const now = new Date().toISOString();
       return requireRecipe(
-        await store.update(householdId, recipeId, {
+        await store.update(recipeId, {
           archivedAt: null,
           updatedAt: now,
         }),
       );
     },
 
-    async setBadges({ householdId, recipeId, badges }) {
-      requireRecipe(await store.findById(householdId, recipeId));
+    async setBadges({ recipeId, badges }) {
+      requireRecipe(await store.findById(recipeId));
       const now = new Date().toISOString();
       return requireRecipe(
-        await store.update(householdId, recipeId, {
+        await store.update(recipeId, {
           badges: [...new Set(badges.map((badge) => badge.trim().toLowerCase()))],
           updatedAt: now,
         }),
       );
     },
 
-    async edit({ householdId, recipeId, title, ingredients, method, badges }) {
-      requireRecipe(await store.findById(householdId, recipeId));
+    async edit({ recipeId, title, ingredients, method, badges }) {
+      requireRecipe(await store.findById(recipeId));
       requireRecipeContent({ title, ingredients, method });
       const now = new Date().toISOString();
       return requireRecipe(
-        await store.update(householdId, recipeId, {
+        await store.update(recipeId, {
           title: title.trim(),
           ingredients: ingredients.map((item) => item.trim()).filter(Boolean),
           method: method.map((step) => step.trim()).filter(Boolean),
@@ -269,14 +309,21 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
       );
     },
 
-    async setPreparationSteps({ householdId, recipeId, preparationSteps }) {
-      requireRecipe(await store.findById(householdId, recipeId));
+    async setPreparationSteps({ recipeId, preparationSteps }) {
+      requireRecipe(await store.findById(recipeId));
       const normalizedSteps = preparationSteps
         ? normalizePreparationSteps(preparationSteps)
         : null;
+      if (
+        normalizedSteps?.some((step) =>
+          step.ingredients.some((item) => item.needsReview && !item.reviewed),
+        )
+      ) {
+        throw new Error("Review ambiguous ingredient portions before saving");
+      }
       const now = new Date().toISOString();
       return requireRecipe(
-        await store.update(householdId, recipeId, {
+        await store.update(recipeId, {
           preparationSteps: normalizedSteps,
           updatedAt: now,
         }),
