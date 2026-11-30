@@ -90,6 +90,11 @@ export interface RecipeLibrary {
     recipeId: string;
     preparationSteps: PreparationStep[] | null;
   }): Promise<Recipe>;
+  setPreparationStepIngredients(input: {
+    recipeId: string;
+    stepIndex: number;
+    ingredients: PreparationStepIngredientInput[];
+  }): Promise<Recipe>;
 }
 
 export class RecipeNotFoundError extends Error {
@@ -178,9 +183,6 @@ export function normalizePreparationSteps(
     (count, step) => count + step.ingredients.length,
     0,
   );
-  if (ingredientCount === 0) {
-    throw new Error("Add at least one ingredient to the preparation steps");
-  }
   if (ingredientCount > 100) {
     throw new Error("A step version can contain at most 100 ingredient entries");
   }
@@ -321,6 +323,39 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
       ) {
         throw new Error("Review ambiguous ingredient portions before saving");
       }
+      const now = new Date().toISOString();
+      return requireRecipe(
+        await store.update(recipeId, {
+          preparationSteps: normalizedSteps,
+          updatedAt: now,
+        }),
+      );
+    },
+
+    async setPreparationStepIngredients({ recipeId, stepIndex, ingredients }) {
+      const current = requireRecipe(await store.findById(recipeId));
+      if (
+        !current.preparationSteps ||
+        !Number.isInteger(stepIndex) ||
+        stepIndex < 0 ||
+        stepIndex >= current.preparationSteps.length
+      ) {
+        throw new Error("Preparation step not found");
+      }
+
+      const normalizedSteps = normalizePreparationSteps(
+        current.preparationSteps.map((step, index) =>
+          index === stepIndex ? { ...step, ingredients } : step,
+        ),
+      );
+      if (
+        normalizedSteps[stepIndex].ingredients.some(
+          (item) => item.needsReview && !item.reviewed,
+        )
+      ) {
+        throw new Error("Review ambiguous ingredient portions before saving");
+      }
+
       const now = new Date().toISOString();
       return requireRecipe(
         await store.update(recipeId, {

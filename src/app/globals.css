@@ -261,6 +261,9 @@ label { display: grid; gap: 7px; color: var(--label); font-size: 12px; font-weig
 .preparation-step { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .preparation-step h2 { margin: 0 0 16px; font-size: 22px; }
 .preparation-step-content { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 24px; }
+.preparation-step-assignment { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.preparation-assignment-draft { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-hover); }
+.preparation-assignment-draft h3, .preparation-assignment-draft > p { margin: 0; }
 .preparation-step-content h3 { margin: 0 0 10px; font-size: 15px; }
 .preparation-step-content ul, .preparation-step-content ol { display: grid; gap: 8px; margin: 0; padding-left: 22px; color: var(--detail-copy); line-height: 1.6; }
 .preparation-ingredient-source { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
@@ -275,6 +278,7 @@ label { display: grid; gap: 7px; color: var(--label); font-size: 12px; font-weig
 .preparation-step-ingredient-editor { display: grid; gap: 10px; }
 .preparation-step-ingredient-editor h3 { margin: 0; font-size: 14px; }
 .preparation-step-ingredient-edit { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.preparation-step-ingredient-edit.is-review-required { border-color: var(--warning); background: var(--warning-bg); box-shadow: inset 4px 0 var(--warning); }
 .preparation-step-editor .preparation-ingredient-review { display: flex; align-items: center; gap: 8px; }
 .preparation-step-editor .preparation-ingredient-review input { width: auto; }
 .preparation-ingredient-options { color: var(--muted); font-size: 12px; }

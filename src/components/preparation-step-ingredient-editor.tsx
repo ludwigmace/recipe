@@ -10,8 +10,12 @@ export function PreparationStepIngredientEditor({
   onChange: (changes: Partial<Pick<PreparationStepIngredient, "text" | "reviewed">>) => void;
   onRemove: () => void;
 }) {
+  const needsReview = ingredient.needsReview && !ingredient.reviewed;
+
   return (
-    <div className="preparation-step-ingredient-edit">
+    <div
+      className={`preparation-step-ingredient-edit${needsReview ? " is-review-required" : ""}`}
+    >
       <label>
         Ingredient
         <input

@@ -6,10 +6,12 @@ import {
   createRecipeLibrary,
   normalizePreparationSteps,
   type PreparationStep,
+  type PreparationStepIngredient,
   type Recipe,
 } from "@/lib/recipe-library";
 import {
   createLlmPreparationStepGenerator,
+  createLlmPreparationStepIngredientAssigner,
   LlmPreparationStepError,
 } from "@/lib/llm-recipe-extractor";
 import type { ActionState, ExistingRecipeSummary } from "@/lib/action-state";
@@ -251,6 +253,91 @@ export async function savePreparationStepsAction(
   }
   revalidatePath(`/recipes/${encodeURIComponent(recipeId)}`);
   return { message: "Preparation steps saved." };
+}
+
+export async function generatePreparationStepIngredientsAction(input: {
+  recipeId: string;
+  stepIndex: number;
+}): Promise<{ ingredients?: PreparationStepIngredient[]; error?: string }> {
+  if (!(await currentUser())) {
+    return { error: "Sign in before assigning ingredients." };
+  }
+
+  try {
+    const recipe = await library().findById({ recipeId: input.recipeId });
+    if (!recipe) return { error: "Recipe not found." };
+    const steps = recipe.preparationSteps;
+    if (
+      !steps ||
+      !Number.isInteger(input.stepIndex) ||
+      input.stepIndex < 0 ||
+      input.stepIndex >= steps.length
+    ) {
+      return { error: "Preparation step not found." };
+    }
+    const step = steps[input.stepIndex];
+    const otherSteps = steps.filter((_, index) => index !== input.stepIndex);
+    const ingredients = await createLlmPreparationStepIngredientAssigner()(
+      recipe,
+      step,
+      otherSteps,
+    );
+    return { ingredients };
+  } catch (error) {
+    if (error instanceof LlmPreparationStepError) {
+      console.error(
+        `[recipe-preparation] ingredient assignment failed: ${error.name} ` +
+          `(stage=${error.stage}): ${error.message}` +
+          (error.status === undefined ? "" : ` [status=${error.status}]`) +
+          (error.cause instanceof Error ? ` [cause=${error.cause.name}]` : ""),
+      );
+    } else {
+      console.error(
+        `[recipe-preparation] ingredient assignment failed: ${
+          error instanceof Error ? error.name : "Unknown error"
+        }`,
+      );
+    }
+    return {
+      error: error instanceof Error
+        ? error.message
+        : "Could not assign ingredients to this step.",
+    };
+  }
+}
+
+export async function savePreparationStepIngredientsAction(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  if (!(await currentUser())) {
+    return { error: "Sign in before saving ingredient assignments." };
+  }
+  const recipeId = field(formData, "recipeId");
+  const rawStepIndex = field(formData, "stepIndex");
+  if (!/^\d+$/.test(rawStepIndex)) {
+    return { error: "Preparation step not found." };
+  }
+  const stepIndex = Number(rawStepIndex);
+  let ingredients: PreparationStepIngredient[];
+  try {
+    ingredients = JSON.parse(
+      field(formData, "ingredientAssignments"),
+    ) as PreparationStepIngredient[];
+    await library().setPreparationStepIngredients({
+      recipeId,
+      stepIndex,
+      ingredients,
+    });
+  } catch (error) {
+    return {
+      error: error instanceof Error
+        ? error.message
+        : "Could not save ingredient assignments.",
+    };
+  }
+  revalidatePath(`/recipes/${encodeURIComponent(recipeId)}`);
+  return { message: "Ingredient assignments saved." };
 }
 
 export async function generatePreparationStepsAction(input: {

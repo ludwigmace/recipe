@@ -296,7 +296,7 @@ describe("RecipeLibrary", () => {
     ).rejects.toThrow("A step version must contain between 1 and 50 steps");
   });
 
-  it("requires ingredients to be assigned to preparation steps", async () => {
+  it("saves extracted preparation steps before ingredients are assigned", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({
       actorId: "member-1",
@@ -306,12 +306,102 @@ describe("RecipeLibrary", () => {
       sourceUrl: null,
     });
 
+    const updated = await library.setPreparationSteps({
+      recipeId: recipe.id,
+      preparationSteps: [
+        { title: "Prepare", ingredients: [], method: ["Chop tomatoes."] },
+        { title: "Cook", ingredients: [], method: ["Simmer."] },
+      ],
+    });
+
+    expect(updated.preparationSteps).toEqual([
+      { title: "Prepare", ingredients: [], method: ["Chop tomatoes."] },
+      { title: "Cook", ingredients: [], method: ["Simmer."] },
+    ]);
+  });
+
+  it("saves ingredient assignments for one step without changing other steps", async () => {
+    const library = createRecipeLibrary(createMemoryStore());
+    const { recipe } = await library.save({
+      actorId: "member-1",
+      title: "Tomato Soup",
+      ingredients: ["2 cups tomatoes", "1 cup broth"],
+      method: ["Chop tomatoes.", "Simmer with broth."],
+      sourceUrl: null,
+    });
+    await library.setPreparationSteps({
+      recipeId: recipe.id,
+      preparationSteps: [
+        { title: "Prepare", ingredients: [], method: ["Chop tomatoes."] },
+        { title: "Cook", ingredients: [], method: ["Simmer with broth."] },
+      ],
+    });
+
+    const updated = await library.setPreparationStepIngredients({
+      recipeId: recipe.id,
+      stepIndex: 1,
+      ingredients: [{
+        text: "1 cup broth",
+        sourceText: "1 cup broth",
+        needsReview: false,
+        reviewed: false,
+      }],
+    });
+
+    expect(updated.preparationSteps).toEqual([
+      { title: "Prepare", ingredients: [], method: ["Chop tomatoes."] },
+      {
+        title: "Cook",
+        ingredients: [{
+          text: "1 cup broth",
+          sourceText: "1 cup broth",
+          needsReview: false,
+          reviewed: false,
+        }],
+        method: ["Simmer with broth."],
+      },
+    ]);
+  });
+
+  it("requires review before saving an ambiguous step assignment", async () => {
+    const library = createRecipeLibrary(createMemoryStore());
+    const { recipe } = await library.save({
+      actorId: "member-1",
+      title: "Tomato Soup",
+      ingredients: ["2 tbsp oil, divided"],
+      method: ["Heat oil.", "Finish with oil."],
+      sourceUrl: null,
+    });
+    await library.setPreparationSteps({
+      recipeId: recipe.id,
+      preparationSteps: [
+        { title: "Heat", ingredients: [], method: ["Heat oil."] },
+        { title: "Finish", ingredients: [], method: ["Finish with oil."] },
+      ],
+    });
+
+    const ambiguous = {
+      text: "Portion needs review",
+      sourceText: "2 tbsp oil, divided",
+      needsReview: true,
+      reviewed: false,
+    };
     await expect(
-      library.setPreparationSteps({
+      library.setPreparationStepIngredients({
         recipeId: recipe.id,
-        preparationSteps: [{ title: "Cook", ingredients: [], method: ["Simmer"] }],
+        stepIndex: 0,
+        ingredients: [ambiguous],
       }),
-    ).rejects.toThrow("Add at least one ingredient to the preparation steps");
+    ).rejects.toThrow("Review ambiguous ingredient portions before saving");
+
+    const updated = await library.setPreparationStepIngredients({
+      recipeId: recipe.id,
+      stepIndex: 0,
+      ingredients: [{ ...ambiguous, reviewed: true }],
+    });
+    expect(updated.preparationSteps?.[0].ingredients).toEqual([
+      { ...ambiguous, reviewed: true },
+    ]);
   });
 
   it("requires an HTTP or HTTPS URL when a source is provided", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createLlmPreparationStepGenerator,
+  createLlmPreparationStepIngredientAssigner,
   createLlmRecipeExtractor,
 } from "./llm-recipe-extractor";
 
@@ -22,20 +23,6 @@ function completionResponse(
     }),
     { status: 200 },
   );
-}
-
-function simplePlan() {
-  return {
-    steps: [{
-      step_id: 0,
-      ingredient_uses: [{
-        source_index: 0,
-        display_text: "2 carrots",
-        allocation: "whole",
-      }],
-      method_indices: [0],
-    }],
-  };
 }
 
 describe("LlmRecipeExtractor", () => {
@@ -125,415 +112,217 @@ describe("LlmRecipeExtractor", () => {
       vi.unstubAllEnvs();
     }
   });
+});
 
-  it("plans ingredient portions, then expands all steps with the full recipe context", async () => {
+describe("LlmPreparationStepGenerator", () => {
+  it("extracts method-only steps, then adds an empty Serve step for serving-only items", async () => {
     vi.stubEnv("LLM_MODEL", "big-pickle");
     vi.stubEnv("LLM_KEY", "test-key");
-    const requestBodies: Array<Record<string, unknown>> = [];
-    const plan = {
-      steps: [
-        {
-          step_id: 0,
-          ingredient_uses: [
-            { source_index: 0, display_text: "1 tbsp olive oil", allocation: "partial" },
-          ],
-          method_indices: [0],
-        },
-        {
-          step_id: 1,
-          ingredient_uses: [
-            { source_index: 1, display_text: "1 cup flour", allocation: "whole" },
-          ],
-          method_indices: [1, 2],
-        },
-        {
-          step_id: 2,
-          ingredient_uses: [
-            { source_index: 0, display_text: "remaining 1 tbsp olive oil", allocation: "partial" },
-            { source_index: 2, display_text: "1 cup milk", allocation: "whole" },
-          ],
-          method_indices: [3],
-        },
-      ],
-    };
-    const expandedSteps = {
-      steps: [
-        { step_id: 0, title: "Heat the oil", method: ["Heat 1 tbsp olive oil in a skillet."] },
-        { step_id: 1, title: "Mix the dry ingredients", method: ["Whisk the flour and remaining dry ingredients."] },
-        { step_id: 2, title: "Finish", method: ["Add the milk, then drizzle with the remaining oil."] },
-      ],
-    };
     const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      requestBodies.push(JSON.parse(String(init?.body ?? "")) as Record<string, unknown>);
-      const content = request.mock.calls.length === 1
-        ? JSON.stringify(plan)
-        : JSON.stringify(expandedSteps);
-      return new Response(
-        JSON.stringify({
-          choices: [{ finish_reason: "stop", message: { content } }],
-        }),
-        { status: 200 },
-      );
-    });
-    vi.stubGlobal("fetch", request);
-
-    try {
-      await expect(
-        createLlmPreparationStepGenerator()({
-          title: "Olive oil cake",
-          ingredients: ["2 tbsp olive oil, divided", "1 cup flour", "1 cup milk"],
-          method: [
-            "Heat 1 tbsp oil in a skillet.",
-            "Whisk flour and salt in a large bowl.",
-            "Add the remaining dry ingredients.",
-            "Drizzle the remaining oil over the top.",
-          ],
-        }),
-      ).resolves.toEqual([
-        {
-          title: "Heat the oil",
-          ingredients: [{
-            text: "1 tbsp olive oil",
-            sourceText: "2 tbsp olive oil, divided",
-            needsReview: false,
-            reviewed: false,
-          }],
-          method: ["Heat 1 tbsp olive oil in a skillet."],
-        },
-        {
-          title: "Mix the dry ingredients",
-          ingredients: [{
-            text: "1 cup flour",
-            sourceText: "1 cup flour",
-            needsReview: false,
-            reviewed: false,
-          }],
-          method: ["Whisk the flour and remaining dry ingredients."],
-        },
-        {
-          title: "Finish",
-          ingredients: [
-            {
-              text: "remaining 1 tbsp olive oil",
-              sourceText: "2 tbsp olive oil, divided",
-              needsReview: false,
-              reviewed: false,
-            },
-            {
-              text: "1 cup milk",
-              sourceText: "1 cup milk",
-              needsReview: false,
-              reviewed: false,
-            },
-          ],
-          method: ["Add the milk, then drizzle with the remaining oil."],
-        },
-      ]);
-      expect(request).toHaveBeenCalledTimes(2);
-      expect(requestBodies[0]).toMatchObject({
-        reasoning_effort: "low",
-        response_format: { type: "json_object" },
-      });
-      expect(requestBodies[1]).toMatchObject({
-        reasoning_effort: "low",
-        response_format: { type: "json_object" },
-      });
-      const expansionMessages = requestBodies[1].messages as Array<{ content: string }>;
-      expect(expansionMessages[1].content).toContain("2 tbsp olive oil, divided");
-      expect(expansionMessages[1].content).toContain("Add the remaining dry ingredients.");
-      expect(expansionMessages[1].content).toContain("remaining 1 tbsp olive oil");
-    } finally {
-      vi.unstubAllGlobals();
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("batches a truncated expansion and includes completed steps as context", async () => {
-    vi.stubEnv("LLM_MODEL", "big-pickle");
-    vi.stubEnv("LLM_KEY", "test-key");
-    const plan = {
-      steps: [
-        {
-          step_id: 0,
-          ingredient_uses: [{
-            source_index: 0,
-            display_text: "2 carrots",
-            allocation: "whole",
-          }],
-          method_indices: [0],
-        },
-        {
-          step_id: 1,
-          ingredient_uses: [],
-          method_indices: [1],
-        },
-      ],
-    };
-    const bodies: Array<Record<string, unknown>> = [];
-    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body ?? "")) as Record<string, unknown>);
-      if (request.mock.calls.length === 1) {
-        return completionResponse(JSON.stringify(plan));
-      }
-      if (request.mock.calls.length === 2) {
-        return completionResponse("", { finishReason: "length" });
-      }
-      if (request.mock.calls.length === 3) {
-        return completionResponse(JSON.stringify({
-          steps: [{ step_id: 0, title: "Prepare", method: ["Chop the carrots."] }],
-        }));
-      }
+      const body = JSON.parse(String(init?.body ?? "")) as Record<string, unknown>;
+      const messages = body.messages as Array<{ role: string; content: string }>;
+      const promptInput = JSON.parse(messages[1].content);
+      expect(promptInput.recipe).not.toHaveProperty("ingredients");
       return completionResponse(JSON.stringify({
-        steps: [{ step_id: 1, title: "Cook", method: ["Simmer until tender."] }],
+        steps: [{
+          step_id: 0,
+          title: "Bake",
+          method_indices: [0],
+          method: "Bake the pie until set.",
+        }],
       }));
     });
     vi.stubGlobal("fetch", request);
 
     try {
-      await expect(
-        createLlmPreparationStepGenerator()({
-          title: "Carrot soup",
-          ingredients: ["2 carrots"],
-          method: ["Chop the carrots.", "Simmer until tender."],
-        }),
-      ).resolves.toMatchObject([
-        { title: "Prepare", method: ["Chop the carrots."] },
-        { title: "Cook", method: ["Simmer until tender."] },
+      await expect(createLlmPreparationStepGenerator()({
+        title: "Sweet potato pie",
+        ingredients: ["sweet potatoes 3 large", "whipped cream for serving"],
+        method: ["Bake the pie until set."],
+      })).resolves.toEqual([
+        { title: "Bake", ingredients: [], method: ["Bake the pie until set."] },
+        {
+          title: "Serve",
+          ingredients: [],
+          method: ["Serve with whipped cream."],
+        },
       ]);
-      expect(request).toHaveBeenCalledTimes(4);
-      const finalMessages = bodies[3].messages as Array<{ content: string }>;
-      expect(finalMessages[1].content).toContain('"step_id":0');
-      expect(finalMessages[1].content).toContain("Chop the carrots.");
+      expect(request).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
   });
 
-  it("reports invalid assistant step JSON with a safe diagnostic stage", async () => {
+  it("accepts the model's string-method format and does not duplicate an extracted Serve step", async () => {
     vi.stubEnv("LLM_MODEL", "big-pickle");
     vi.stubEnv("LLM_KEY", "test-key");
-    const privateOutput = "provider output that must not appear in diagnostics";
-    const request = vi.fn(async () => completionResponse(JSON.stringify(simplePlan())));
-    request
-      .mockResolvedValueOnce(completionResponse(JSON.stringify(simplePlan())))
-      .mockResolvedValueOnce(completionResponse(privateOutput));
+    const methodLines = [
+      "Make the dough.",
+      "Chill the dough.",
+      "Roll and fit the pie shell.",
+      "Cook sweet potatoes.",
+      "Mash and measure sweet potatoes.",
+      "Prepare and partially bake the shell.",
+      "Make and add filling.",
+      "Bake the pie.",
+      "Cool the pie.",
+      "Refrigerate until ready to serve.",
+      "Serve with whipped cream.",
+    ];
+    const responseSteps = methodLines.map((method, step_id) => ({
+      step_id,
+      title: step_id === methodLines.length - 1 ? "Serve" : `Step ${step_id + 1}`,
+      method_indices: [Math.min(step_id, 6)],
+      method,
+    }));
+    const request = vi.fn(async () =>
+      completionResponse(JSON.stringify({ steps: responseSteps })),
+    );
     vi.stubGlobal("fetch", request);
 
     try {
-      const error = await createLlmPreparationStepGenerator()({
-        title: "Carrot soup",
-        ingredients: ["2 carrots"],
-        method: ["Simmer."],
-      }).catch((caught: unknown) => caught);
-      expect(error).toMatchObject({
-        name: "LlmPreparationStepError",
-        stage: "expansion-json",
+      const result = await createLlmPreparationStepGenerator()({
+        title: "Sweet potato pie",
+        ingredients: ["whipped cream for serving"],
+        method: Array.from({ length: 7 }, (_, index) => `Original method ${index}.`),
       });
-      expect(error instanceof Error ? error.message : "").not.toContain(privateOutput);
+      expect(result).toHaveLength(methodLines.length);
+      expect(result.every((step) => step.ingredients.length === 0)).toBe(true);
+      expect(result.at(-1)).toMatchObject({
+        title: "Serve",
+        ingredients: [],
+        method: ["Serve with whipped cream."],
+      });
+      expect(request).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
   });
 
-  it("logs the assistant response during development step generation", async () => {
-    vi.stubEnv("NODE_ENV", "development");
+  it("retries a truncated step extraction once with a larger token budget", async () => {
     vi.stubEnv("LLM_MODEL", "big-pickle");
     vi.stubEnv("LLM_KEY", "test-key");
-    const reasoningContent = "model reasoning detail";
-    const assistantResponse = JSON.stringify({
-      steps: [{ step_id: 0, title: "Cook", method: ["Simmer."] }],
+    const bodies: Array<Record<string, unknown>> = [];
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "")) as Record<string, unknown>;
+      bodies.push(body);
+      return request.mock.calls.length === 1
+        ? completionResponse("", { finishReason: "length" })
+        : completionResponse(JSON.stringify({
+            steps: [{
+              step_id: 0,
+              title: "Cook",
+              method_indices: [0],
+              method: ["Simmer the carrots."],
+            }],
+          }));
     });
-    const request = vi.fn(async () => completionResponse(JSON.stringify(simplePlan())));
-    request
-      .mockResolvedValueOnce(completionResponse(JSON.stringify(simplePlan())))
-      .mockResolvedValueOnce(
-        completionResponse(assistantResponse, { reasoningContent }),
-      );
     vi.stubGlobal("fetch", request);
-    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
 
     try {
-      await createLlmPreparationStepGenerator()({
+      await expect(createLlmPreparationStepGenerator()({
         title: "Carrot soup",
         ingredients: ["2 carrots"],
-        method: ["Simmer."],
-      });
-      expect(log).toHaveBeenCalledWith(
-        "[recipe-preparation] expansion response:",
-        assistantResponse,
-      );
-      expect(log).toHaveBeenCalledWith(
-        "[recipe-preparation] expansion response metadata:",
-        expect.objectContaining({
-          finishReason: "stop",
-          contentType: "string",
-          contentLength: assistantResponse.length,
-          hasRefusal: false,
-        }),
-      );
-      expect(log).toHaveBeenCalledWith(
-        "[recipe-preparation] expansion reasoning_content:",
-        reasoningContent,
-      );
-    } finally {
-      log.mockRestore();
-      vi.unstubAllGlobals();
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("reports metadata when the provider returns empty assistant content", async () => {
-    vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("LLM_MODEL", "big-pickle");
-    vi.stubEnv("LLM_KEY", "test-key");
-    const request = vi.fn(async () => completionResponse(JSON.stringify(simplePlan())));
-    request
-      .mockResolvedValueOnce(completionResponse(JSON.stringify(simplePlan())))
-      .mockResolvedValueOnce(completionResponse(""));
-    vi.stubGlobal("fetch", request);
-    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
-
-    try {
-      await expect(
-        createLlmPreparationStepGenerator()({
-          title: "Carrot soup",
-          ingredients: ["2 carrots"],
-          method: ["Simmer."],
-        }),
-      ).rejects.toMatchObject({
-        name: "LlmPreparationStepError",
-        stage: "expansion-json",
-      });
-      expect(log).toHaveBeenCalledWith(
-        "[recipe-preparation] expansion response metadata:",
-        expect.objectContaining({
-          finishReason: "stop",
-          contentType: "string",
-          contentLength: 0,
-          hasRefusal: false,
-        }),
-      );
-    } finally {
-      log.mockRestore();
-      vi.unstubAllGlobals();
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("flags repeated full-source display text instead of duplicating the full amount", async () => {
-    vi.stubEnv("LLM_MODEL", "big-pickle");
-    vi.stubEnv("LLM_KEY", "test-key");
-    const plan = {
-      steps: [
-        {
-          step_id: 0,
-          ingredient_uses: [{
-            source_index: 0,
-            display_text: "2 carrots",
-            allocation: "partial",
-          }],
-          method_indices: [0],
-        },
-        {
-          step_id: 1,
-          ingredient_uses: [{
-            source_index: 0,
-            display_text: "2 carrots",
-            allocation: "partial",
-          }],
-          method_indices: [1],
-        },
-      ],
-    };
-    const expansion = {
-      steps: [
-        { step_id: 0, title: "Prepare", method: ["Chop the carrots."] },
-        { step_id: 1, title: "Cook", method: ["Add the carrots."] },
-      ],
-    };
-    const request = vi.fn(async () => completionResponse(JSON.stringify(plan)));
-    request
-      .mockResolvedValueOnce(completionResponse(JSON.stringify(plan)))
-      .mockResolvedValueOnce(completionResponse(JSON.stringify(expansion)));
-    vi.stubGlobal("fetch", request);
-
-    try {
-      await expect(
-        createLlmPreparationStepGenerator()({
-          title: "Carrot soup",
-          ingredients: ["2 carrots"],
-          method: ["Chop the carrots.", "Add the carrots."],
-        }),
-      ).resolves.toEqual([
-        {
-          title: "Prepare",
-          ingredients: [{
-            text: "Portion needs review",
-            sourceText: "2 carrots",
-            needsReview: true,
-            reviewed: false,
-          }],
-          method: ["Chop the carrots."],
-        },
-        {
-          title: "Cook",
-          ingredients: [{
-            text: "Portion needs review",
-            sourceText: "2 carrots",
-            needsReview: true,
-            reviewed: false,
-          }],
-          method: ["Add the carrots."],
-        },
+        method: ["Simmer the carrots."],
+      })).resolves.toMatchObject([
+        { title: "Cook", ingredients: [], method: ["Simmer the carrots."] },
       ]);
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(bodies[1].max_tokens).toBeGreaterThan(bodies[0].max_tokens as number);
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
   });
+});
 
-  it("marks divided source ingredients for review when the plan has only one use", async () => {
+describe("LlmPreparationStepIngredientAssigner", () => {
+  it("returns one step's suggestions using indexed ingredients and full recipe context", async () => {
     vi.stubEnv("LLM_MODEL", "big-pickle");
     vi.stubEnv("LLM_KEY", "test-key");
-    const plan = {
-      steps: [{
-        step_id: 0,
+    let requestBody: Record<string, unknown> | undefined;
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBody = JSON.parse(String(init?.body ?? "")) as Record<string, unknown>;
+      return completionResponse(JSON.stringify({
         ingredient_uses: [{
           source_index: 0,
-          display_text: "2 tbsp olive oil, divided",
-          allocation: "whole",
+          display_text: "1 tbsp olive oil",
+          allocation: "partial",
         }],
-        method_indices: [0],
-      }],
-    };
-    const expansion = {
-      steps: [{ step_id: 0, title: "Cook", method: ["Heat the oil."] }],
-    };
-    const request = vi.fn(async () => completionResponse(JSON.stringify(plan)));
-    request
-      .mockResolvedValueOnce(completionResponse(JSON.stringify(plan)))
-      .mockResolvedValueOnce(completionResponse(JSON.stringify(expansion)));
+      }));
+    });
     vi.stubGlobal("fetch", request);
 
     try {
-      await expect(
-        createLlmPreparationStepGenerator()({
-          title: "Olive Oil Cake",
-          ingredients: ["2 tbsp olive oil, divided"],
-          method: ["Heat the oil."],
-        }),
-      ).resolves.toMatchObject([
-        {
-          ingredients: [{
-            text: "Portion needs review",
-            sourceText: "2 tbsp olive oil, divided",
-            needsReview: true,
-            reviewed: false,
-          }],
-        },
+      await expect(createLlmPreparationStepIngredientAssigner()({
+        title: "Olive oil cake",
+        ingredients: ["2 tbsp olive oil, divided", "1 cup flour"],
+        method: ["Heat the oil.", "Mix the flour."],
+      }, {
+        title: "Heat the oil",
+        ingredients: [],
+        method: ["Heat 1 tbsp olive oil."],
+      })).resolves.toEqual([{
+        text: "Portion needs review",
+        sourceText: "2 tbsp olive oil, divided",
+        needsReview: true,
+        reviewed: false,
+      }]);
+
+      const messages = requestBody?.messages as Array<{ role: string; content: string }>;
+      const input = JSON.parse(messages[1].content);
+      expect(input.recipe.ingredients).toEqual([
+        { index: 0, text: "2 tbsp olive oil, divided" },
+        { index: 1, text: "1 cup flour" },
       ]);
+      expect(input.recipe.method).toHaveLength(2);
+      expect(input.target_step.title).toBe("Heat the oil");
+      expect(request).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("marks repeated whole source amounts for review when already assigned elsewhere", async () => {
+    vi.stubEnv("LLM_MODEL", "big-pickle");
+    vi.stubEnv("LLM_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      completionResponse(JSON.stringify({
+        ingredient_uses: [{
+          source_index: 0,
+          display_text: "2 carrots",
+          allocation: "whole",
+        }],
+      })),
+    ));
+
+    try {
+      await expect(createLlmPreparationStepIngredientAssigner()({
+        title: "Carrot soup",
+        ingredients: ["2 carrots"],
+        method: ["Chop.", "Simmer."],
+      }, {
+        title: "Simmer",
+        ingredients: [],
+        method: ["Add carrots."],
+      }, [{
+        title: "Chop",
+        ingredients: [{
+          text: "2 carrots",
+          sourceText: "2 carrots",
+          needsReview: false,
+          reviewed: false,
+        }],
+        method: ["Chop carrots."],
+      }])).resolves.toEqual([{
+        text: "Portion needs review",
+        sourceText: "2 carrots",
+        needsReview: true,
+        reviewed: false,
+      }]);
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
