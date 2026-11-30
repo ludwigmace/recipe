@@ -1,0 +1,25 @@
+[Unit]
+Description=RecipeRepo production
+After=network.target
+
+[Service]
+Type=simple
+User=reciperepo-prod
+Group=reciperepo-prod
+SupplementaryGroups=reciperepo-release
+WorkingDirectory=/opt/reciperepo/prod/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/reciperepo/prod.env
+ExecStart=/usr/bin/node /opt/reciperepo/prod/current/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3002
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/reciperepo/prod
+
+[Install]
+WantedBy=multi-user.target

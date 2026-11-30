@@ -1,0 +1,2 @@
+# Install with visudo -f /etc/sudoers.d/reciperepo-deploy
+github-runner ALL=(root) NOPASSWD: /usr/bin/systemctl restart reciperepo-stage.service, /usr/bin/systemctl restart reciperepo-prod.service
