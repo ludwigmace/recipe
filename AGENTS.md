@@ -1,10 +1,11 @@
 # Repository guidance
 
-- Next.js App Router code is under `src/app`; recipe behavior and Supabase adapters are under `src/lib`.
-- Household privacy is enforced by PostgreSQL row-level security. Changes to data access must preserve the policies in `supabase/migrations/` and the isolation test in `supabase/tests/database/`.
+- Next.js App Router code is under `src/app`; recipe behavior, SQLite storage, and local authentication are under `src/lib`.
+- Recipe reads are public on the trusted private network; all mutations require a valid user session. Keep authentication checks in server actions and import routes.
 - Recipe URL imports must go through `src/lib/safe-page-fetcher.ts`; keep its public-address and redirect validation in place.
-- Local Supabase requires Docker. Copy `.env.example` to `.env.local`, start the database with `npm run db:start`, and get local keys with `npm run db:status`.
+- The SQLite database is selected by `DATABASE_PATH` and initialized automatically. Keep stage and production on separate persistent files; do not store database files in Git.
 - Run focused tests with `npm test -- src/lib/<name>.test.ts`; then `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+- For PRs that change user-visible UI, run the app and capture screenshots of the changed interface using non-sensitive sample data. Include the screenshots in the PR description; if you cannot capture or attach them, explain why and provide reproduction steps.
 
 ## Agent skills
 

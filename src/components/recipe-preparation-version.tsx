@@ -3,80 +3,85 @@
 import { useActionState, useState } from "react";
 import {
   generatePreparationStepsAction,
+  generatePreparationStepIngredientsAction,
   removePreparationStepsAction,
   savePreparationStepsAction,
+  savePreparationStepIngredientsAction,
 } from "@/app/actions";
-import type { PreparationStep, Recipe } from "@/lib/recipe-library";
+import type {
+  PreparationStep,
+  PreparationStepIngredient,
+  Recipe,
+} from "@/lib/recipe-library";
 import type { ActionState } from "@/lib/action-state";
-
-type StepDraft = {
-  title: string;
-  ingredients: string;
-  method: string;
-};
-
-function toDrafts(steps: PreparationStep[]): StepDraft[] {
-  return steps.map((step) => ({
-    title: step.title,
-    ingredients: step.ingredients.join("\n"),
-    method: step.method.join("\n"),
-  }));
-}
-
-function toPreparationSteps(steps: StepDraft[]): PreparationStep[] {
-  return steps.map((step) => ({
-    title: step.title.trim(),
-    ingredients: step.ingredients
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean),
-    method: step.method
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean),
-  }));
-}
+import {
+  draftsToPreparationSteps,
+  preparationStepsToDrafts,
+  preparationStepIngredient,
+  type PreparationStepDraft,
+} from "@/lib/preparation-step-draft";
+import { PreparationStepIngredientEditor } from "./preparation-step-ingredient-editor";
+import { PreparationStepIngredientLabel } from "./preparation-step-ingredient-label";
 
 export function RecipePreparationVersion({
-  householdId,
   recipe,
+  canEdit,
 }: {
-  householdId: string;
   recipe: Recipe;
+  canEdit: boolean;
 }) {
   const [selectedVersion, setSelectedVersion] = useState<"original" | "steps">("original");
   const [hasPreparationSteps, setHasPreparationSteps] = useState(
     recipe.preparationSteps !== null,
   );
   const [editing, setEditing] = useState(false);
-  const [steps, setSteps] = useState<StepDraft[]>(
-    recipe.preparationSteps ? toDrafts(recipe.preparationSteps) : [],
+  const [steps, setSteps] = useState<PreparationStepDraft[]>(
+    recipe.preparationSteps ? preparationStepsToDrafts(recipe.preparationSteps) : [],
   );
   const [savedSteps, setSavedSteps] = useState<PreparationStep[] | null>(
     recipe.preparationSteps,
   );
   const [generating, setGenerating] = useState(false);
   const [generationError, setGenerationError] = useState("");
+  const [generatedDraft, setGeneratedDraft] = useState(false);
+  const [assigningStepIndex, setAssigningStepIndex] = useState<number | null>(null);
+  const [assignmentDraft, setAssignmentDraft] = useState<PreparationStepIngredient[]>([]);
+  const [assignmentGenerating, setAssignmentGenerating] = useState(false);
+  const [assignmentSaving, setAssignmentSaving] = useState(false);
+  const [assignmentError, setAssignmentError] = useState("");
 
   function beginManualEntry() {
-    setSteps([{ title: "Step 1", ingredients: "", method: "" }]);
+    setSteps([{
+      title: "Step 1",
+      ingredients: [],
+      method: "",
+    }]);
+    setGeneratedDraft(false);
     setGenerationError("");
     setEditing(true);
   }
 
   async function generateSteps() {
+    if (
+      hasPreparationSteps &&
+      !window.confirm(
+        "Re-extracting steps will replace this version and clear its ingredient assignments if you save. Continue?",
+      )
+    ) {
+      return;
+    }
     setGenerationError("");
     setGenerating(true);
     try {
       const result = await generatePreparationStepsAction({
-        householdId,
         recipeId: recipe.id,
       });
       if (result.error || !result.steps) {
         setGenerationError(result.error ?? "Could not generate preparation steps.");
         return;
       }
-      setSteps(toDrafts(result.steps));
+      setSteps(preparationStepsToDrafts(result.steps));
+      setGeneratedDraft(true);
       setEditing(true);
     } catch {
       setGenerationError("Could not generate preparation steps.");
@@ -89,9 +94,10 @@ export function RecipePreparationVersion({
     async (previous, formData) => {
       const result = await savePreparationStepsAction(previous, formData);
       if (result.message) {
-        setSavedSteps(toPreparationSteps(steps));
+        setSavedSteps(draftsToPreparationSteps(steps));
         setHasPreparationSteps(true);
         setEditing(false);
+        setGeneratedDraft(false);
       }
       return result;
     },
@@ -106,13 +112,14 @@ export function RecipePreparationVersion({
         setHasPreparationSteps(false);
         setSteps([]);
         setEditing(false);
+        setGeneratedDraft(false);
       }
       return result;
     },
     {},
   );
 
-  function updateStep(index: number, key: keyof StepDraft, value: string) {
+  function updateStep(index: number, key: "title" | "method", value: string) {
     setSteps((current) =>
       current.map((step, stepIndex) =>
         stepIndex === index ? { ...step, [key]: value } : step,
@@ -120,19 +127,117 @@ export function RecipePreparationVersion({
     );
   }
 
-  function addIngredientToStep(index: number, ingredient: string) {
-    setSteps((current) =>
-      current.map((step, stepIndex) =>
-        stepIndex === index
+  async function startIngredientAssignment(stepIndex: number) {
+    setAssignmentError("");
+    setAssigningStepIndex(stepIndex);
+    setAssignmentDraft([]);
+    setAssignmentGenerating(true);
+    try {
+      const result = await generatePreparationStepIngredientsAction({
+        recipeId: recipe.id,
+        stepIndex,
+      });
+      if (result.error || !result.ingredients) {
+        setAssignmentError(result.error ?? "Could not assign ingredients to this step.");
+        return;
+      }
+      setAssignmentDraft(result.ingredients);
+    } catch {
+      setAssignmentError("Could not assign ingredients to this step.");
+    } finally {
+      setAssignmentGenerating(false);
+    }
+  }
+
+  function addAssignmentIngredient(sourceText: string) {
+    setAssignmentDraft((current) => {
+      if (current.some((ingredient) => ingredient.sourceText === sourceText)) {
+        return current;
+      }
+      return [
+        ...current,
+        {
+          text: sourceText,
+          sourceText,
+          needsReview: /\b(?:divided|reserve(?:d)?|remaining|set aside)\b/i.test(sourceText),
+          reviewed: false,
+        },
+      ];
+    });
+  }
+
+  function updateAssignmentIngredient(
+    ingredientIndex: number,
+    changes: Partial<Pick<PreparationStepIngredient, "text" | "reviewed">>,
+  ) {
+    setAssignmentDraft((current) =>
+      current.map((ingredient, index) =>
+        index === ingredientIndex
           ? {
-              ...step,
-              ingredients: [step.ingredients.trimEnd(), ingredient]
-                .filter(Boolean)
-                .join("\n"),
+              ...ingredient,
+              ...changes,
+              ...(changes.text !== undefined &&
+                ingredient.needsReview &&
+                changes.reviewed === undefined && {
+                  reviewed: false,
+                }),
             }
-          : step,
+          : ingredient,
       ),
     );
+  }
+
+  async function saveIngredientAssignments() {
+    if (assigningStepIndex === null) return;
+    setAssignmentError("");
+    setAssignmentSaving(true);
+    const formData = new FormData();
+    formData.set("recipeId", recipe.id);
+    formData.set("stepIndex", String(assigningStepIndex));
+    formData.set("ingredientAssignments", JSON.stringify(assignmentDraft));
+    try {
+      const result = await savePreparationStepIngredientsAction({}, formData);
+      if (result.error) {
+        setAssignmentError(result.error);
+        return;
+      }
+      setSavedSteps((current) =>
+        current?.map((step, index) =>
+          index === assigningStepIndex
+            ? { ...step, ingredients: assignmentDraft }
+            : step,
+        ) ?? current,
+      );
+      setSteps((current) =>
+        current.map((step, index) =>
+          index === assigningStepIndex
+            ? { ...step, ingredients: assignmentDraft }
+            : step,
+        ),
+      );
+      setAssigningStepIndex(null);
+      setAssignmentDraft([]);
+    } catch {
+      setAssignmentError("Could not save ingredient assignments.");
+    } finally {
+      setAssignmentSaving(false);
+    }
+  }
+
+  function cancelIngredientAssignment() {
+    setAssigningStepIndex(null);
+    setAssignmentDraft([]);
+    setAssignmentError("");
+  }
+
+  function editSavedSteps() {
+    setGeneratedDraft(false);
+    setEditing(true);
+  }
+
+  function cancelStepEditing() {
+    setGeneratedDraft(false);
+    setEditing(false);
   }
 
   function moveStep(index: number, offset: number) {
@@ -192,35 +297,45 @@ export function RecipePreparationVersion({
           {!hasPreparationSteps && !editing ? (
             <div className="preparation-empty">
               <p>This recipe doesn’t have a preparation-step version yet.</p>
-              <div className="preparation-version-actions">
-                <button className="button button-small" type="button" onClick={beginManualEntry}>
-                  Build manually
-                </button>
-                <button
-                  className="button button-small button-quiet"
-                  type="button"
-                  onClick={generateSteps}
-                  disabled={generating}
-                >
-                  {generating ? "Generating…" : "Generate with AI"}
-                </button>
-              </div>
+              {canEdit && (
+                <div className="preparation-version-actions">
+                  <button className="button button-small" type="button" onClick={beginManualEntry}>
+                    Build manually
+                  </button>
+                  <button
+                    className="button button-small button-quiet"
+                    type="button"
+                    onClick={generateSteps}
+                    disabled={generating}
+                  >
+                    {generating ? "Extracting…" : "Extract Prep Steps"}
+                  </button>
+                </div>
+              )}
             </div>
           ) : editing ? (
             <div className="preparation-editor">
               <div>
-                <h2>{hasPreparationSteps ? "Edit preparation steps" : "Build preparation steps"}</h2>
+                <h2>
+                  {generatedDraft
+                    ? "Review extracted steps"
+                    : hasPreparationSteps
+                      ? "Edit preparation steps"
+                      : "Build preparation steps"}
+                </h2>
                 <p className="field-note">
-                  Group the ingredients and instructions used in each step. The Original version stays unchanged.
+                  {generatedDraft
+                    ? "Review these steps, then save. Ingredient assignment happens separately."
+                    : "Edit the instructions for each step. Ingredient assignment happens separately."}
+                  {" "}The Original version stays unchanged.
                 </p>
               </div>
               <form action={saveAction}>
-                <input type="hidden" name="householdId" value={householdId} />
                 <input type="hidden" name="recipeId" value={recipe.id} />
                 <input
                   type="hidden"
                   name="preparationSteps"
-                  value={JSON.stringify(toPreparationSteps(steps))}
+                  value={JSON.stringify(draftsToPreparationSteps(steps))}
                 />
                 <div className="preparation-step-editor-list">
                   {steps.map((step, index) => (
@@ -235,30 +350,6 @@ export function RecipePreparationVersion({
                           required
                         />
                       </label>
-                      <label>
-                        Ingredients for this step
-                        <textarea
-                          value={step.ingredients}
-                          onChange={(event) => updateStep(index, "ingredients", event.target.value)}
-                          placeholder="One ingredient per line"
-                          rows={3}
-                        />
-                      </label>
-                      <details className="preparation-ingredient-options">
-                        <summary>Add an ingredient from Original</summary>
-                        <div>
-                          {recipe.ingredients.map((ingredient, ingredientIndex) => (
-                            <button
-                              className="text-button"
-                              type="button"
-                              key={`${ingredientIndex}-${ingredient}`}
-                              onClick={() => addIngredientToStep(index, ingredient)}
-                            >
-                              + {ingredient}
-                            </button>
-                          ))}
-                        </div>
-                      </details>
                       <label>
                         Instructions
                         <textarea
@@ -297,7 +388,7 @@ export function RecipePreparationVersion({
                         ...current,
                         {
                           title: `Step ${current.length + 1}`,
-                          ingredients: "",
+                          ingredients: [],
                           method: "",
                         },
                       ])
@@ -307,9 +398,13 @@ export function RecipePreparationVersion({
                     Add a step
                   </button>
                   <button className="button button-small" type="submit" disabled={saving}>
-                    {saving ? "Saving…" : "Save step version"}
+                    {saving
+                      ? "Saving…"
+                      : generatedDraft
+                        ? "Save extracted steps"
+                        : "Save step version"}
                   </button>
-                  <button className="text-button" type="button" onClick={() => setEditing(false)}>
+                  <button className="text-button" type="button" onClick={cancelStepEditing}>
                     Cancel
                   </button>
                   <button
@@ -318,15 +413,14 @@ export function RecipePreparationVersion({
                     onClick={generateSteps}
                     disabled={generating}
                   >
-                    {generating ? "Generating…" : "Regenerate with AI"}
+                    {generating ? "Extracting…" : "Re-extract Prep Steps"}
                   </button>
                 </div>
                 {saveState.error && <p className="inline-error" role="alert">{saveState.error}</p>}
                 {generationError && <p className="inline-error" role="alert">{generationError}</p>}
               </form>
-              {hasPreparationSteps && (
+              {canEdit && hasPreparationSteps && (
                 <form action={removeAction}>
-                  <input type="hidden" name="householdId" value={householdId} />
                   <input type="hidden" name="recipeId" value={recipe.id} />
                   <button className="text-button" type="submit" disabled={removing}>
                     {removing ? "Removing…" : "Remove step version"}
@@ -337,34 +431,44 @@ export function RecipePreparationVersion({
             </div>
           ) : (
             <div className="preparation-version-content">
-              <div className="preparation-version-actions">
-                <button className="button button-small button-quiet" type="button" onClick={() => setEditing(true)}>
-                  Edit step version
-                </button>
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={generateSteps}
-                  disabled={generating}
-                >
-                  {generating ? "Generating…" : "Regenerate with AI"}
-                </button>
-              </div>
+              {canEdit && (
+                <div className="preparation-version-actions">
+                  <button className="button button-small button-quiet" type="button" onClick={editSavedSteps}>
+                    Edit step version
+                  </button>
+                  <button
+                    className="text-button"
+                    type="button"
+                    onClick={generateSteps}
+                    disabled={generating}
+                  >
+                    {generating ? "Extracting…" : "Re-extract Prep Steps"}
+                  </button>
+                </div>
+              )}
               {generationError && <p className="inline-error" role="alert">{generationError}</p>}
               {savedSteps?.map((step, index) => (
                 <section className="preparation-step" key={`${index}-${step.title}`}>
                   <h2>{step.title}</h2>
                   <div className="preparation-step-content">
-                    {step.ingredients.length > 0 && (
-                      <div>
-                        <h3>Ingredients</h3>
+                    <div>
+                      <h3>Ingredients</h3>
+                      {step.ingredients.length > 0 ? (
                         <ul>
-                          {step.ingredients.map((ingredient, ingredientIndex) => (
-                            <li key={`${ingredientIndex}-${ingredient}`}>{ingredient}</li>
-                          ))}
+                          {step.ingredients.map((value, ingredientIndex) => {
+                            const ingredient = preparationStepIngredient(value);
+                            return (
+                              <li key={`${ingredientIndex}-${ingredient.text}`}>
+                                {ingredient.text}
+                                <PreparationStepIngredientLabel ingredient={ingredient} />
+                              </li>
+                            );
+                          })}
                         </ul>
-                      </div>
-                    )}
+                      ) : (
+                        <p className="field-note">No ingredients assigned yet.</p>
+                      )}
+                    </div>
                     <div>
                       <h3>Instructions</h3>
                       <ol>
@@ -374,6 +478,108 @@ export function RecipePreparationVersion({
                       </ol>
                     </div>
                   </div>
+                  {canEdit && (
+                    <div className="preparation-step-assignment">
+                      {assigningStepIndex === index ? (
+                        <div className="preparation-assignment-draft">
+                          <h3>Review ingredient suggestions</h3>
+                          <p className="field-note">
+                            Suggestions are a draft and won’t be saved until you confirm them.
+                          </p>
+                          {assignmentGenerating ? (
+                            <p className="field-note" role="status">Finding ingredients for this step…</p>
+                          ) : (
+                            <>
+                              {assignmentDraft.length > 0 ? (
+                                <div className="preparation-step-ingredient-editor">
+                                  {assignmentDraft.map((ingredient, ingredientIndex) => (
+                                    <PreparationStepIngredientEditor
+                                      key={ingredientIndex}
+                                      ingredient={ingredient}
+                                      onChange={(changes) =>
+                                        updateAssignmentIngredient(ingredientIndex, changes)
+                                      }
+                                      onRemove={() =>
+                                        setAssignmentDraft((current) =>
+                                          current.filter((_, itemIndex) => itemIndex !== ingredientIndex),
+                                        )
+                                      }
+                                    />
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="field-note">
+                                  No ingredients were suggested. Add them from the original list or cancel.
+                                </p>
+                              )}
+                              <details className="preparation-ingredient-options">
+                                <summary>Add an ingredient from Original</summary>
+                                <div>
+                                  {recipe.ingredients.map((ingredient, ingredientIndex) => (
+                                    <button
+                                      className="text-button"
+                                      type="button"
+                                      key={`${ingredientIndex}-${ingredient}`}
+                                      disabled={assignmentDraft.some(
+                                        (item) => item.sourceText === ingredient,
+                                      )}
+                                      onClick={() => addAssignmentIngredient(ingredient)}
+                                    >
+                                      + {ingredient}
+                                    </button>
+                                  ))}
+                                </div>
+                              </details>
+                              <div className="preparation-version-actions">
+                                <button
+                                  className="button button-small"
+                                  type="button"
+                                  disabled={
+                                    assignmentSaving ||
+                                    assignmentDraft.some(
+                                      (ingredient) => ingredient.needsReview && !ingredient.reviewed,
+                                    )
+                                  }
+                                  onClick={saveIngredientAssignments}
+                                >
+                                  {assignmentSaving ? "Saving…" : "Save assignments"}
+                                </button>
+                                <button
+                                  className="text-button"
+                                  type="button"
+                                  disabled={assignmentSaving}
+                                  onClick={cancelIngredientAssignment}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  className="text-button"
+                                  type="button"
+                                  disabled={assignmentGenerating || assignmentSaving}
+                                  onClick={() => startIngredientAssignment(index)}
+                                >
+                                  Try again
+                                </button>
+                              </div>
+                            </>
+                          )}
+                          {assignmentError && <p className="inline-error" role="alert">{assignmentError}</p>}
+                        </div>
+                      ) : (
+                        <div>
+                          <button
+                            className="button button-small button-quiet"
+                            type="button"
+                            disabled={assigningStepIndex !== null || assignmentGenerating}
+                            onClick={() => startIngredientAssignment(index)}
+                          >
+                            Assign Ingredients
+                          </button>
+                          {assignmentError && <p className="inline-error" role="alert">{assignmentError}</p>}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </section>
               ))}
             </div>

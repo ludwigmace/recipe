@@ -4,5 +4,10 @@ out/
 coverage/
 .env*
 !.env.example
-supabase/.temp/
 *.tsbuildinfo
+/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+/supabase-export.json

@@ -1,133 +1,68 @@
 import Link from "next/link";
-import { AuthPanel } from "@/components/auth-panel";
-import { HouseholdSetup } from "@/components/household-setup";
-import { InviteAcceptance } from "@/components/invite-acceptance";
-import { HouseholdSwitcher } from "@/components/household-switcher";
 import { RecipeCollection } from "@/components/recipe-collection";
 import { signOutAction } from "@/app/actions";
-import { hasSupabaseConfig } from "@/lib/supabase/config";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getAvailableBadges } from "@/lib/app-settings";
+import { getDatabase } from "@/lib/database";
 import { createRecipeLibrary } from "@/lib/recipe-library";
-import { createSupabaseRecipeStore } from "@/lib/supabase/recipe-store";
+import { createSqliteRecipeStore } from "@/lib/sqlite-recipe-store";
+import { currentUser } from "@/lib/session";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 interface PageProps {
-  searchParams: Promise<{
-    q?: string;
-    invite?: string;
-    household?: string;
-    all?: string;
-  }>;
+  searchParams: Promise<{ q?: string; all?: string }>;
 }
 
 export default async function Home({ searchParams }: PageProps) {
-  const params = await searchParams;
-  const inviteToken = params.invite ?? "";
-
-  if (!hasSupabaseConfig()) return <SetupNotice />;
-
-  const client = await createSupabaseServerClient();
-  const { data: auth } = await client.auth.getUser();
-  const user = auth.user;
-  if (!user) return <AuthPanel inviteToken={inviteToken} />;
-  if (inviteToken) return <InviteAcceptance token={inviteToken} />;
-
-  const { data: memberships, error: membershipError } = await client
-    .from("household_members")
-    .select("household_id")
-    .eq("user_id", user.id)
-    .order("joined_at", { ascending: true });
-
-  if (membershipError) {
-    return <SetupNotice message="Could not load your household. Check the Supabase setup." />;
-  }
-  if (!memberships?.length) return <HouseholdSetup />;
-
-  const householdIds = memberships.map((membership) => membership.household_id);
-  const selectedId = householdIds.includes(params.household ?? "")
-    ? params.household!
-    : householdIds[0];
-
-  const { data: households, error: householdError } = await client
-    .from("households")
-    .select("id, name, available_badges")
-    .in("id", householdIds)
-    .order("name", { ascending: true });
-  const household = households?.find((item) => item.id === selectedId);
-  if (householdError || !household || !households) {
-    return <SetupNotice message="Could not load your household." />;
-  }
-
-  const library = createRecipeLibrary(createSupabaseRecipeStore(client));
+  const [params, user] = await Promise.all([searchParams, currentUser()]);
+  const library = createRecipeLibrary(createSqliteRecipeStore(getDatabase()));
   const [recipes, archivedRecipes] = await Promise.all([
-    library.search({ householdId: household.id, query: "" }),
-    library.listArchived({ householdId: household.id }),
+    library.search({ query: params.q ?? "" }),
+    library.listArchived(),
   ]);
+  const availableBadges = getAvailableBadges(getDatabase());
 
   return (
     <main className="page-shell">
       <header className="topbar">
-        <Link
-          className="wordmark"
-          href={`/?household=${encodeURIComponent(household.id)}`}
-        >
-          {household.name}
-        </Link>
+        <Link className="wordmark" href="/">RecipeRepo</Link>
         <div className="topbar-center">
-          <Link
-            className="button button-small button-add-recipe"
-            href={`/recipes/add?household=${encodeURIComponent(household.id)}`}
-          >
-            Add Recipe
-          </Link>
-          {households.length > 1 && (
-            <HouseholdSwitcher households={households} selectedId={household.id} />
+          {user ? (
+            <Link className="button button-small button-add-recipe" href="/recipes/add">
+              Add Recipe
+            </Link>
+          ) : (
+            <Link className="button button-small button-add-recipe" href="/login?next=%2Frecipes%2Fadd">
+              Sign in to add
+            </Link>
           )}
         </div>
         <div className="topbar-actions">
-          <Link
-            className="member-email"
-            href={`/settings?household=${encodeURIComponent(household.id)}`}
-          >
-            {user.email ?? "Account settings"}
-          </Link>
-          <form action={signOutAction}>
-            <button className="button button-quiet button-small" type="submit">
-              Sign out
-            </button>
-          </form>
+          {user ? (
+            <>
+              <Link className="member-email" href="/settings">{user.username}</Link>
+              <form action={signOutAction}>
+                <button className="button button-quiet button-small" type="submit">
+                  Sign out
+                </button>
+              </form>
+            </>
+          ) : (
+            <Link className="member-email" href="/login">Sign in</Link>
+          )}
         </div>
       </header>
 
       <RecipeCollection
-        key={`${household.id}-${params.q ?? ""}`}
-        householdId={household.id}
-        availableBadges={(household.available_badges as string[]) ?? []}
+        key={params.q ?? ""}
+        availableBadges={availableBadges}
         recipes={recipes}
         archivedRecipes={archivedRecipes}
         query={params.q ?? ""}
         showAll={params.all === "1"}
+        canEdit={user !== null}
       />
-    </main>
-  );
-}
-
-function SetupNotice({ message }: { message?: string }) {
-  return (
-    <main className="setup-shell">
-      <div className="setup-card">
-        <p className="brand-name">RecipeRepo</p>
-        <p className="eyebrow">SETUP</p>
-        <h1>Set up your recipe library.</h1>
-        <p className="muted">
-          {message ??
-            "Add your Supabase project settings to connect your household cookbook."}
-        </p>
-        <pre className="setup-command">cp .env.example .env.local</pre>
-        <p className="setup-help">
-          Then fill in the local Supabase URL and anon key. Start the local
-          database with <code>npm run db:start</code>.
-        </p>
-      </div>
     </main>
   );
 }

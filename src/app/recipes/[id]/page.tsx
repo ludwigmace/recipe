@@ -1,66 +1,52 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
+import { signOutAction } from "@/app/actions";
 import {
   ArchiveRecipeForm,
   EditRecipeForm,
   RestoreRecipeForm,
 } from "@/components/recipe-forms";
 import { RecipeBadges } from "@/components/recipe-badges";
-import { RecipeSourceLink } from "@/components/recipe-source-link";
 import { RecipePreparationVersion } from "@/components/recipe-preparation-version";
+import { RecipeSourceLink } from "@/components/recipe-source-link";
+import { getAvailableBadges } from "@/lib/app-settings";
+import { getDatabase } from "@/lib/database";
 import { createRecipeLibrary } from "@/lib/recipe-library";
-import { hasSupabaseConfig } from "@/lib/supabase/config";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { createSupabaseRecipeStore } from "@/lib/supabase/recipe-store";
+import { createSqliteRecipeStore } from "@/lib/sqlite-recipe-store";
+import { currentUser } from "@/lib/session";
 
-interface PageProps {
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export default async function RecipePage({
+  params,
+}: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ household?: string }>;
-}
-
-export default async function RecipePage({ params, searchParams }: PageProps) {
-  if (!hasSupabaseConfig()) redirect("/");
-
-  const [{ id: recipeId }, query] = await Promise.all([params, searchParams]);
-  const client = await createSupabaseServerClient();
-  const { data: auth } = await client.auth.getUser();
-  if (!auth.user) redirect("/");
-
-  const { data: memberships, error: membershipError } = await client
-    .from("household_members")
-    .select("household_id")
-    .eq("user_id", auth.user.id)
-    .order("joined_at", { ascending: true });
-  if (membershipError || !memberships?.length) redirect("/");
-
-  const householdIds = memberships.map((membership) => membership.household_id);
-  const householdId = householdIds.includes(query.household ?? "")
-    ? query.household!
-    : householdIds[0];
-  const { data: household, error: householdError } = await client
-    .from("households")
-    .select("id, name, available_badges")
-    .eq("id", householdId)
-    .maybeSingle();
-  if (householdError || !household) notFound();
-
-  const library = createRecipeLibrary(createSupabaseRecipeStore(client));
-  const recipe = await library.findById({ householdId: household.id, recipeId });
+}) {
+  const [{ id: recipeId }, user] = await Promise.all([params, currentUser()]);
+  const db = getDatabase();
+  const library = createRecipeLibrary(createSqliteRecipeStore(db));
+  const recipe = await library.findById({ recipeId });
   if (!recipe) notFound();
-
-  const libraryUrl = `/?household=${encodeURIComponent(household.id)}`;
-  const settingsUrl = `/settings?household=${encodeURIComponent(household.id)}`;
+  const availableBadges = getAvailableBadges(db);
 
   return (
     <main className="page-shell">
       <header className="topbar">
-        <Link className="wordmark" href={libraryUrl}>
-          {household.name}
-        </Link>
+        <Link className="wordmark" href="/">RecipeRepo</Link>
         <div className="topbar-actions">
-          <Link className="member-email" href={settingsUrl}>
-            {auth.user.email ?? "Account settings"}
-          </Link>
+          {user ? (
+            <>
+              <Link className="member-email" href="/settings">{user.username}</Link>
+              <form action={signOutAction}>
+                <button className="button button-quiet button-small" type="submit">
+                  Sign out
+                </button>
+              </form>
+            </>
+          ) : (
+            <Link className="member-email" href="/login">Sign in</Link>
+          )}
         </div>
       </header>
 
@@ -76,32 +62,32 @@ export default async function RecipePage({ params, searchParams }: PageProps) {
         </header>
 
         <RecipeBadges
-          householdId={household.id}
           recipe={recipe}
-          availableBadges={(household.available_badges as string[]) ?? []}
+          availableBadges={availableBadges}
+          canEdit={user !== null}
         />
 
-        <RecipePreparationVersion householdId={household.id} recipe={recipe} />
+        <RecipePreparationVersion
+          recipe={recipe}
+          canEdit={user !== null}
+        />
 
-        <div className="recipe-detail-actions">
-          {recipe.archivedAt ? (
-            <RestoreRecipeForm householdId={household.id} recipeId={recipe.id} />
-          ) : (
-            <ArchiveRecipeForm
-              householdId={household.id}
-              recipeId={recipe.id}
-              recipeTitle={recipe.title}
-            />
-          )}
-          <details className="edit-details">
-            <summary>Correct this recipe</summary>
-            <EditRecipeForm
-              householdId={household.id}
-              recipe={recipe}
-              availableBadges={(household.available_badges as string[]) ?? []}
-            />
-          </details>
-        </div>
+        {user && (
+          <div className="recipe-detail-actions">
+            {recipe.archivedAt ? (
+              <RestoreRecipeForm recipeId={recipe.id} />
+            ) : (
+              <ArchiveRecipeForm recipeId={recipe.id} recipeTitle={recipe.title} />
+            )}
+            <details className="edit-details">
+              <summary>Correct this recipe</summary>
+              <EditRecipeForm
+                recipe={recipe}
+                availableBadges={availableBadges}
+              />
+            </details>
+          </div>
+        )}
       </article>
     </main>
   );

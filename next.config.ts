@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["pdf-parse", "pdfjs-dist"],
+  serverExternalPackages: ["better-sqlite3", "pdf-parse", "pdfjs-dist"],
   async headers() {
     return [
       {

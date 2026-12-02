@@ -1,44 +1,20 @@
 import { redirect } from "next/navigation";
 import { RecipeBuilder } from "@/components/recipe-builder";
-import { hasSupabaseConfig } from "@/lib/supabase/config";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getAvailableBadges } from "@/lib/app-settings";
+import { getDatabase } from "@/lib/database";
+import { currentUser } from "@/lib/session";
 
-interface PageProps {
-  searchParams: Promise<{ household?: string }>;
-}
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-export default async function AddRecipePage({ searchParams }: PageProps) {
-  if (!hasSupabaseConfig()) redirect("/");
-
-  const params = await searchParams;
-  const client = await createSupabaseServerClient();
-  const { data: auth } = await client.auth.getUser();
-  if (!auth.user) redirect("/");
-
-  const { data: memberships, error: membershipError } = await client
-    .from("household_members")
-    .select("household_id")
-    .eq("user_id", auth.user.id)
-    .order("joined_at", { ascending: true });
-  if (membershipError || !memberships?.length) redirect("/");
-
-  const householdIds = memberships.map((membership) => membership.household_id);
-  const selectedId = householdIds.includes(params.household ?? "")
-    ? params.household!
-    : householdIds[0];
-  const { data: household, error: householdError } = await client
-    .from("households")
-    .select("id, name, available_badges")
-    .eq("id", selectedId)
-    .maybeSingle();
-  if (householdError || !household) redirect("/");
+export default async function AddRecipePage() {
+  const user = await currentUser();
+  if (!user) redirect("/login?next=%2Frecipes%2Fadd");
 
   return (
     <RecipeBuilder
-      householdId={household.id}
-      householdName={household.name}
-      memberEmail={auth.user.email ?? ""}
-      availableBadges={(household.available_badges as string[]) ?? []}
+      username={user.username}
+      availableBadges={getAvailableBadges(getDatabase())}
     />
   );
 }

@@ -9,11 +9,9 @@ import {
 import type { Recipe } from "@/lib/recipe-library";
 
 export function ArchiveRecipeForm({
-  householdId,
   recipeId,
   recipeTitle,
 }: {
-  householdId: string;
   recipeId: string;
   recipeTitle: string;
 }) {
@@ -27,7 +25,6 @@ export function ArchiveRecipeForm({
         }
       }}
     >
-      <input type="hidden" name="householdId" value={householdId} />
       <input type="hidden" name="recipeId" value={recipeId} />
       <button className="text-button" type="submit" disabled={pending}>
         {pending ? "Archiving…" : "Archive"}
@@ -38,16 +35,13 @@ export function ArchiveRecipeForm({
 }
 
 export function RestoreRecipeForm({
-  householdId,
   recipeId,
 }: {
-  householdId: string;
   recipeId: string;
 }) {
   const [state, action, pending] = useActionState(restoreRecipeAction, {});
   return (
     <form action={action}>
-      <input type="hidden" name="householdId" value={householdId} />
       <input type="hidden" name="recipeId" value={recipeId} />
       <button className="button button-small button-quiet" type="submit" disabled={pending}>
         {pending ? "Restoring…" : "Restore"}
@@ -58,11 +52,9 @@ export function RestoreRecipeForm({
 }
 
 export function EditRecipeForm({
-  householdId,
   recipe,
   availableBadges,
 }: {
-  householdId: string;
   recipe: Recipe;
   availableBadges: string[];
 }) {
@@ -70,7 +62,6 @@ export function EditRecipeForm({
 
   return (
     <form className="edit-form" action={action}>
-      <input type="hidden" name="householdId" value={householdId} />
       <input type="hidden" name="recipeId" value={recipe.id} />
       <label>
         Recipe name
