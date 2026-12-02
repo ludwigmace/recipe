@@ -236,6 +236,38 @@ describe("LlmPreparationStepGenerator", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("retries an incomplete step plan even when the provider omits its truncation reason", async () => {
+    vi.stubEnv("LLM_MODEL", "big-pickle");
+    vi.stubEnv("LLM_KEY", "test-key");
+    const request = vi.fn(async () =>
+      request.mock.calls.length === 1
+        ? completionResponse('{"steps":[{"title":"Cook')
+        : completionResponse(JSON.stringify({
+            steps: [{
+              step_id: 0,
+              title: "Cook",
+              method_indices: [0],
+              method: ["Simmer the carrots."],
+            }],
+          })),
+    );
+    vi.stubGlobal("fetch", request);
+
+    try {
+      await expect(createLlmPreparationStepGenerator()({
+        title: "Carrot soup",
+        ingredients: ["2 carrots"],
+        method: ["Simmer the carrots."],
+      })).resolves.toMatchObject([
+        { title: "Cook", ingredients: [], method: ["Simmer the carrots."] },
+      ]);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("LlmPreparationStepIngredientAssigner", () => {

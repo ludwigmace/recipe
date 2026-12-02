@@ -402,6 +402,18 @@ function parsePreparationJson(
   }
 }
 
+function hasCompletePreparationJson(content: string): boolean {
+  const jsonStart = content.indexOf("{");
+  const jsonEnd = content.lastIndexOf("}");
+  if (jsonStart < 0 || jsonEnd < jsonStart) return false;
+  try {
+    JSON.parse(content.slice(jsonStart, jsonEnd + 1));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function validateGeneratedSteps(
   steps: GeneratedPreparationStep[],
   methodCount: number,
@@ -593,7 +605,10 @@ async function completePreparationWithOneRetry(
     messages,
     firstTokenBudget,
   );
-  if (completion.finishReason === "length") {
+  const isTruncated = (result: PreparationCompletion) =>
+    result.finishReason === "length" ||
+    !hasCompletePreparationJson(result.content);
+  if (isTruncated(completion)) {
     completion = await completePreparationRequest(
       client,
       phase,
@@ -601,7 +616,7 @@ async function completePreparationWithOneRetry(
       retryTokenBudget,
     );
   }
-  if (completion.finishReason === "length") {
+  if (isTruncated(completion)) {
     throw new LlmPreparationStepError(
       phase === "steps" ? "steps-truncated" : "attribution-truncated",
     );
