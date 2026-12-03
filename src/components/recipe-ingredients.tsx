@@ -129,6 +129,9 @@ export function RecipeIngredients({
                 <label>
                   Amount
                   <input
+                    type="number"
+                    min="0"
+                    step="any"
                     inputMode="decimal"
                     value={line.amount === null ? "" : String(line.amount)}
                     onChange={(event) => updateLine(
@@ -141,6 +144,9 @@ export function RecipeIngredients({
                 <label>
                   Maximum amount <span className="field-note">Optional range end</span>
                   <input
+                    type="number"
+                    min="0"
+                    step="any"
                     inputMode="decimal"
                     value={line.amountMax === null ? "" : String(line.amountMax)}
                     onChange={(event) => updateLine(
