@@ -69,6 +69,100 @@ describe("RecipeLibrary", () => {
     expect(saved.badges).toEqual([]);
   });
 
+  it("previews only unresolved lines, preserves confirmed edits, and resets only changed wording", async () => {
+    const library = createRecipeLibrary(createMemoryStore(), (sourceText) => ({
+      sourceText,
+      amount: 2,
+      amountMax: null,
+      amountText: null,
+      unit: "cups",
+      ingredientPhrase: "suggested " + sourceText,
+      status: "needs-review",
+    }));
+    const { recipe } = await library.save({
+      actorId: "member-1",
+      title: "Vegetable Soup",
+      ingredients: ["2 cups onions", "salt"],
+      method: ["Cook"],
+      sourceUrl: null,
+    });
+
+    const preview = await library.previewIngredientParses({ recipeId: recipe.id });
+    expect(preview).toHaveLength(2);
+    await library.saveIngredientParses({
+      recipeId: recipe.id,
+      ingredients: [
+        {
+          ...preview[0],
+          amount: 3,
+          ingredientPhrase: "chopped onions",
+          status: "confirmed",
+        },
+        { ...preview[1], status: "needs-review" },
+      ],
+    });
+
+    await expect(
+      library.previewIngredientParses({ recipeId: recipe.id }),
+    ).resolves.toMatchObject([{ sourceText: "salt", status: "needs-review" }]);
+    await expect(
+      library.saveIngredientParses({
+        recipeId: recipe.id,
+        ingredients: [{ ...preview[0], amount: 99, status: "confirmed" }],
+      }),
+    ).rejects.toThrow("Ingredient parse review contains invalid or outdated data");
+    await library.saveIngredientParses({
+      recipeId: recipe.id,
+      ingredients: [{ ...preview[0], amount: 4, status: "confirmed" }],
+      reparseIds: [preview[0].id],
+    });
+    await expect(
+      library.previewIngredientParses({ recipeId: recipe.id, reparseIds: [preview[0].id] }),
+    ).resolves.toHaveLength(2);
+    const edited = await library.edit({
+      recipeId: recipe.id,
+      title: "Vegetable Soup",
+      ingredients: ["3 cups onions", "salt"],
+      method: ["Cook"],
+    });
+    expect(edited.ingredientDetails).toMatchObject([
+      { sourceText: "3 cups onions", status: "not-parsed" },
+      { sourceText: "salt", status: "needs-review" },
+    ]);
+  });
+
+  it("keeps duplicate ingredient lines independently identified when a line is added", async () => {
+    const library = createRecipeLibrary(createMemoryStore());
+    const { recipe } = await library.save({
+      actorId: "member-1",
+      title: "Simple Soup",
+      ingredients: ["salt", "salt"],
+      method: ["Cook"],
+      sourceUrl: null,
+    });
+    const [first, second] = recipe.ingredientDetails;
+    expect(first.id).not.toBe(second.id);
+    await library.saveIngredientParses({
+      recipeId: recipe.id,
+      ingredients: [
+        { ...first, amountText: "to taste", status: "confirmed" },
+        { ...second, amountText: "a pinch", status: "needs-review" },
+      ],
+    });
+
+    const edited = await library.edit({
+      recipeId: recipe.id,
+      title: "Simple Soup",
+      ingredients: ["salt", "salt", "pepper"],
+      method: ["Cook"],
+    });
+    expect(edited.ingredientDetails).toMatchObject([
+      { id: first.id, amountText: "to taste", status: "confirmed" },
+      { id: second.id, amountText: "a pinch", status: "needs-review" },
+      { sourceText: "pepper", status: "not-parsed" },
+    ]);
+  });
+
   it("saves and edits multiple recipe badges", async () => {
     const library = createRecipeLibrary(createMemoryStore());
     const { recipe } = await library.save({

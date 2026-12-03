@@ -22,6 +22,7 @@ import {
 } from "@/lib/preparation-step-draft";
 import { PreparationStepIngredientEditor } from "./preparation-step-ingredient-editor";
 import { PreparationStepIngredientLabel } from "./preparation-step-ingredient-label";
+import { RecipeIngredients } from "./recipe-ingredients";
 
 export function RecipePreparationVersion({
   recipe,
@@ -275,14 +276,7 @@ export function RecipePreparationVersion({
 
       {selectedVersion === "original" ? (
         <div className="recipe-detail-columns" role="tabpanel">
-          <section aria-labelledby="ingredients-title">
-            <h2 id="ingredients-title">Ingredients</h2>
-            <ul>
-              {recipe.ingredients.map((ingredient, index) => (
-                <li key={`${index}-${ingredient}`}>{ingredient}</li>
-              ))}
-            </ul>
-          </section>
+          <RecipeIngredients recipe={recipe} canEdit={canEdit} />
           <section aria-labelledby="method-title">
             <h2 id="method-title">Method</h2>
             <ol>

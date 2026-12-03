@@ -247,6 +247,31 @@ label { display: grid; gap: 7px; color: var(--label); font-size: 12px; font-weig
 .recipe-detail-columns { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(24px, 6vw, 84px); margin-top: 42px; }
 .recipe-detail-columns h2 { margin-bottom: 14px; font-size: 27px; }
 .recipe-detail-columns ul, .recipe-detail-columns ol { display: grid; gap: 12px; margin: 0; padding-left: 22px; color: var(--detail-copy); font-size: 16px; line-height: 1.65; }
+.recipe-ingredients { min-width: 0; }
+.recipe-ingredients-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.recipe-ingredients-heading h2 { margin-bottom: 14px; }
+.ingredient-status-list { display: grid; gap: 12px; margin: 0; padding-left: 22px; color: var(--detail-copy); font-size: 16px; line-height: 1.65; }
+.ingredient-status-item { padding-left: 2px; }
+.ingredient-status-content { display: grid; justify-items: start; gap: 4px; }
+.ingredient-status-pill { display: inline-flex; padding: 2px 7px; border-radius: 99px; background: var(--surface-hover); color: var(--muted); font-size: 10px; font-weight: 700; line-height: 1.5; text-transform: uppercase; letter-spacing: .06em; }
+.ingredient-status-confirmed { background: var(--green-soft); color: var(--green); }
+.ingredient-status-needs-review { background: var(--warning-bg); color: var(--warning); }
+.ingredient-original { color: var(--muted); font-size: 12px; }
+.ingredient-original summary { width: fit-content; cursor: pointer; }
+.ingredient-structured { color: var(--detail-copy); font-weight: 500; }
+.ingredient-reparse { font-size: 12px; }
+.ingredient-review { display: grid; gap: 14px; margin-top: 20px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.ingredient-review h3 { margin: 0 0 4px; font-size: 19px; }
+.ingredient-review .field-note { margin: 0; font-weight: 400; }
+.ingredient-review-row { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 9px; }
+.ingredient-review-row legend { max-width: 100%; padding: 0 5px; color: var(--body-copy); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.ingredient-review-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.ingredient-review-fields label { min-width: 0; }
+.ingredient-review-fields input { min-width: 0; }
+.ingredient-review-fields .field-note { display: block; font-size: 10px; }
+.ingredient-review-fields .ingredient-phrase-field { grid-column: 1 / -1; }
+.ingredient-confirm-choice { display: flex; align-items: center; gap: 8px; width: fit-content; }
+.ingredient-confirm-choice input { width: 17px; min-height: 17px; margin: 0; accent-color: var(--green); }
 .recipe-versions { margin-top: 28px; }
 .recipe-version-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--line); }
 .recipe-version-tab { padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-weight: 600; }
@@ -356,6 +381,8 @@ html[data-theme="dark"] .button-add-recipe { color: #141915; }
   .recipe-builder { padding: 38px 0 24px; }
   .recipe-paths { grid-template-columns: 1fr; }
   .editor-grid, .recipe-grid, .recipe-columns, .recipe-detail-columns, .preparation-step-content { grid-template-columns: 1fr; }
+  .ingredient-review-fields { grid-template-columns: 1fr; }
+  .ingredient-review-fields .ingredient-phrase-field { grid-column: auto; }
   .collection-header { display: grid; align-items: start; }
   .search-form { width: 100%; }
   .recipe-card-content { padding: 15px 16px 10px; }

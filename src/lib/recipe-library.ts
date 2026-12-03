@@ -1,3 +1,5 @@
+import { parseIngredientLine } from "./ingredient-parser";
+
 export interface RecipeDraft {
   actorId: string;
   title: string;
@@ -6,6 +8,26 @@ export interface RecipeDraft {
   sourceUrl: string | null;
   badges?: string[];
 }
+
+export type IngredientParseStatus = "not-parsed" | "needs-review" | "confirmed";
+
+export interface IngredientParseSuggestion {
+  sourceText: string;
+  amount: number | null;
+  amountMax: number | null;
+  amountText: string | null;
+  unit: string | null;
+  ingredientPhrase: string;
+  status: IngredientParseStatus;
+}
+
+export interface IngredientDetails extends IngredientParseSuggestion {
+  id: string;
+}
+
+export type IngredientLineParser = (
+  sourceText: string,
+) => IngredientParseSuggestion | Promise<IngredientParseSuggestion>;
 
 export interface PreparationStep {
   title: string;
@@ -30,6 +52,7 @@ export interface NormalizedPreparationStep extends Omit<PreparationStep, "ingred
 
 export interface Recipe extends RecipeDraft {
   badges: string[];
+  ingredientDetails: IngredientDetails[];
   preparationSteps: PreparationStep[] | null;
   id: string;
   archivedAt: string | null;
@@ -50,6 +73,7 @@ export interface RecipeStore {
         Recipe,
         | "title"
         | "ingredients"
+        | "ingredientDetails"
         | "method"
         | "badges"
         | "preparationSteps"
@@ -94,6 +118,15 @@ export interface RecipeLibrary {
     recipeId: string;
     stepIndex: number;
     ingredients: PreparationStepIngredientInput[];
+  }): Promise<Recipe>;
+  previewIngredientParses(input: {
+    recipeId: string;
+    reparseIds?: string[];
+  }): Promise<IngredientDetails[]>;
+  saveIngredientParses(input: {
+    recipeId: string;
+    ingredients: IngredientDetails[];
+    reparseIds?: string[];
   }): Promise<Recipe>;
 }
 
@@ -189,7 +222,41 @@ export function normalizePreparationSteps(
   return normalized;
 }
 
-export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
+function unparsedIngredient(sourceText: string, id = crypto.randomUUID()): IngredientDetails {
+  return {
+    id,
+    sourceText,
+    amount: null,
+    amountMax: null,
+    amountText: null,
+    unit: null,
+    ingredientPhrase: sourceText,
+    status: "not-parsed",
+  };
+}
+
+function alignIngredientDetails(
+  previous: IngredientDetails[],
+  ingredients: string[],
+): IngredientDetails[] {
+  const bySource = new Map<string, IngredientDetails[]>();
+  for (const detail of previous) {
+    const matches = bySource.get(detail.sourceText) ?? [];
+    matches.push(detail);
+    bySource.set(detail.sourceText, matches);
+  }
+  return ingredients.map((sourceText) => {
+    const match = bySource.get(sourceText)?.shift();
+    return match
+      ? { ...match, sourceText }
+      : unparsedIngredient(sourceText);
+  });
+}
+
+export function createRecipeLibrary(
+  store: RecipeStore,
+  ingredientParser: IngredientLineParser = parseIngredientLine,
+): RecipeLibrary {
   function requireRecipe(recipe: Recipe | null): Recipe {
     if (!recipe) throw new RecipeNotFoundError();
     return recipe;
@@ -221,6 +288,7 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
       const now = new Date().toISOString();
       const recipe = {
         ...draft,
+        ingredientDetails: draft.ingredients.map((line) => unparsedIngredient(line)),
         id: crypto.randomUUID(),
         sourceUrl,
         badges: draft.badges ?? [],
@@ -295,13 +363,17 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
     },
 
     async edit({ recipeId, title, ingredients, method, badges }) {
-      requireRecipe(await store.findById(recipeId));
+      const current = requireRecipe(await store.findById(recipeId));
       requireRecipeContent({ title, ingredients, method });
       const now = new Date().toISOString();
       return requireRecipe(
         await store.update(recipeId, {
           title: title.trim(),
           ingredients: ingredients.map((item) => item.trim()).filter(Boolean),
+          ingredientDetails: alignIngredientDetails(
+            current.ingredientDetails,
+            ingredients.map((item) => item.trim()).filter(Boolean),
+          ),
           method: method.map((step) => step.trim()).filter(Boolean),
           ...(badges !== undefined && {
             badges: [...new Set(badges.map((badge) => badge.trim().toLowerCase()))],
@@ -309,6 +381,70 @@ export function createRecipeLibrary(store: RecipeStore): RecipeLibrary {
           updatedAt: now,
         }),
       );
+    },
+
+    async previewIngredientParses({ recipeId, reparseIds = [] }) {
+      const recipe = requireRecipe(await store.findById(recipeId));
+      const explicitlyRequested = new Set(reparseIds);
+      const toParse = recipe.ingredientDetails.filter((detail) =>
+        detail.status !== "confirmed" || explicitlyRequested.has(detail.id),
+      );
+      return Promise.all(toParse.map(async (detail) => ({
+        ...await ingredientParser(detail.sourceText),
+        id: detail.id,
+        sourceText: detail.sourceText,
+        status: "needs-review" as const,
+      })));
+    },
+
+    async saveIngredientParses({ recipeId, ingredients, reparseIds = [] }) {
+      const recipe = requireRecipe(await store.findById(recipeId));
+      const currentById = new Map(recipe.ingredientDetails.map((item) => [item.id, item]));
+      const explicitlyReparsed = new Set(reparseIds);
+      const receivedIds = new Set<string>();
+      const updates = new Map<string, IngredientDetails>();
+      for (const item of ingredients) {
+        if (!item || typeof item !== "object") {
+          throw new Error("Ingredient parse review contains invalid or outdated data");
+        }
+        const current = currentById.get(item.id);
+        if (
+          typeof item.id !== "string" ||
+          typeof item.sourceText !== "string" ||
+          typeof item.ingredientPhrase !== "string" ||
+          (item.amount !== null && typeof item.amount !== "number") ||
+          (item.amountMax !== null && typeof item.amountMax !== "number") ||
+          (item.amountText !== null && typeof item.amountText !== "string") ||
+          (item.unit !== null && typeof item.unit !== "string") ||
+          typeof item.status !== "string" ||
+          !current ||
+          receivedIds.has(item.id) ||
+          current.sourceText !== item.sourceText ||
+          (current.status === "confirmed" && !explicitlyReparsed.has(item.id)) ||
+          (item.status !== "confirmed" && item.status !== "needs-review") ||
+          !item.ingredientPhrase.trim() ||
+          (item.amount !== null && (!Number.isFinite(item.amount) || item.amount < 0)) ||
+          (item.amountMax !== null &&
+            (!Number.isFinite(item.amountMax) ||
+              item.amount === null ||
+              item.amountMax < item.amount)) ||
+          (item.amountText !== null && item.amountText.length > 200) ||
+          (item.unit !== null && item.unit.length > 100) ||
+          item.ingredientPhrase.length > 500
+        ) {
+          throw new Error("Ingredient parse review contains invalid or outdated data");
+        }
+        receivedIds.add(item.id);
+        updates.set(item.id, { ...item });
+      }
+
+      const ingredientDetails = recipe.ingredientDetails.map((item) =>
+        updates.get(item.id) ?? item,
+      );
+      return requireRecipe(await store.update(recipeId, {
+        ingredientDetails,
+        updatedAt: new Date().toISOString(),
+      }));
     },
 
     async setPreparationSteps({ recipeId, preparationSteps }) {
