@@ -48,6 +48,9 @@ const migrations = [
 
   INSERT INTO app_settings(key, value) VALUES ('available_badges', '[]');
   `,
+  `
+  ALTER TABLE recipes ADD COLUMN ingredient_details TEXT;
+  `,
 ];
 
 export function initializeDatabase(db) {

@@ -7,6 +7,7 @@ import {
   normalizePreparationSteps,
   type PreparationStep,
   type PreparationStepIngredient,
+  type IngredientDetails,
   type Recipe,
 } from "@/lib/recipe-library";
 import {
@@ -56,6 +57,47 @@ function safeNextPath(value: string): string {
 
 function library() {
   return createRecipeLibrary(createSqliteRecipeStore(getDatabase()));
+}
+
+export async function previewIngredientParsesAction(input: {
+  recipeId: string;
+  reparseIds?: string[];
+}): Promise<{ ingredients?: IngredientDetails[]; error?: string }> {
+  if (!(await currentUser())) {
+    return { error: "Sign in before parsing recipe ingredients." };
+  }
+  try {
+    const ingredients = await library().previewIngredientParses(input);
+    return { ingredients };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Could not parse recipe ingredients.",
+    };
+  }
+}
+
+export async function saveIngredientParsesAction(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  if (!(await currentUser())) {
+    return { error: "Sign in before saving parsed ingredients." };
+  }
+  const recipeId = field(formData, "recipeId");
+  try {
+    const ingredients = JSON.parse(field(formData, "ingredients")) as IngredientDetails[];
+    const reparseIds = JSON.parse(field(formData, "reparseIds") || "[]") as string[];
+    if (!Array.isArray(reparseIds) || !reparseIds.every((id) => typeof id === "string")) {
+      return { error: "Ingredient parse review contains invalid reparse data." };
+    }
+    await library().saveIngredientParses({ recipeId, ingredients, reparseIds });
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Could not save parsed ingredients.",
+    };
+  }
+  revalidatePath(`/recipes/${encodeURIComponent(recipeId)}`);
+  return { message: "Ingredient parses saved." };
 }
 
 export async function signInAction(

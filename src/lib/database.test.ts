@@ -26,6 +26,16 @@ describe("SQLite recipe store", () => {
       actorId: "user-1",
       title: "Olive Oil Cake",
       ingredients: ["2 tbsp olive oil, divided"],
+      ingredientDetails: [{
+        id: "ingredient-1",
+        sourceText: "2 tbsp olive oil, divided",
+        amount: 2,
+        amountMax: null,
+        amountText: null,
+        unit: "tbsp",
+        ingredientPhrase: "olive oil, divided",
+        status: "confirmed",
+      }],
       method: ["Heat oil"],
       sourceUrl: "https://example.com/cake",
       badges: ["dessert"],
@@ -48,6 +58,16 @@ describe("SQLite recipe store", () => {
       id: "recipe-1",
       actorId: "user-1",
       title: "Olive Oil Cake",
+      ingredientDetails: [{
+        id: "ingredient-1",
+        sourceText: "2 tbsp olive oil, divided",
+        amount: 2,
+        amountMax: null,
+        amountText: null,
+        unit: "tbsp",
+        ingredientPhrase: "olive oil, divided",
+        status: "confirmed",
+      }],
       preparationSteps: [{
         ingredients: [{
           text: "1 tbsp olive oil",
@@ -56,6 +76,43 @@ describe("SQLite recipe store", () => {
       }],
     });
     await expect(recipes.findById("recipe-1")).resolves.toEqual(inserted);
+  });
+
+  it("reads legacy string-only ingredients as not parsed", async () => {
+    const recipes = store();
+    await recipes.insert({
+      id: "legacy-recipe",
+      actorId: "user-1",
+      title: "Legacy Soup",
+      ingredients: ["salt"],
+      ingredientDetails: [{
+        id: "temporary",
+        sourceText: "salt",
+        amount: null,
+        amountMax: null,
+        amountText: null,
+        unit: null,
+        ingredientPhrase: "salt",
+        status: "not-parsed",
+      }],
+      method: ["Cook"],
+      sourceUrl: null,
+      badges: [],
+      preparationSteps: null,
+      archivedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    db.prepare("UPDATE recipes SET ingredient_details = NULL WHERE id = ?").run("legacy-recipe");
+
+    await expect(recipes.findById("legacy-recipe")).resolves.toMatchObject({
+      ingredients: ["salt"],
+      ingredientDetails: [{
+        sourceText: "salt",
+        status: "not-parsed",
+        ingredientPhrase: "salt",
+      }],
+    });
   });
 
   it("searches active recipes and returns archived recipes separately", async () => {
@@ -67,6 +124,7 @@ describe("SQLite recipe store", () => {
       sourceUrl: null,
       badges: [],
       preparationSteps: null,
+      ingredientDetails: [],
       archivedAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
@@ -96,6 +154,7 @@ describe("SQLite recipe store", () => {
       sourceUrl: "https://example.com/cake",
       badges: [],
       preparationSteps: null,
+      ingredientDetails: [],
       archivedAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",

@@ -31,6 +31,8 @@ vi.mock("@/lib/llm-recipe-extractor", async (importOriginal) => ({
 import {
   editRecipeAction,
   generatePreparationStepIngredientsAction,
+  previewIngredientParsesAction,
+  saveIngredientParsesAction,
   savePreparationStepIngredientsAction,
   saveRecipeAction,
 } from "./actions";
@@ -52,6 +54,52 @@ describe("recipe mutations require a signed-in user", () => {
   it("rejects editing recipes anonymously", async () => {
     const result = await editRecipeAction({}, new FormData());
     expect(result).toEqual({ error: "Sign in before editing a recipe." });
+  });
+
+  it("requires sign-in to preview and save ingredient parses", async () => {
+    const preview = await previewIngredientParsesAction({ recipeId: "recipe-1" });
+    expect(preview).toEqual({ error: "Sign in before parsing recipe ingredients." });
+    const save = await saveIngredientParsesAction({}, new FormData());
+    expect(save).toEqual({ error: "Sign in before saving parsed ingredients." });
+  });
+
+  it("previews without saving and persists only through explicit confirmation", async () => {
+    const suggestions = [{
+      id: "ingredient-1",
+      sourceText: "2 cups onions",
+      amount: 2,
+      amountMax: null,
+      amountText: null,
+      unit: "cups",
+      ingredientPhrase: "finely chopped onions",
+      status: "needs-review",
+    }];
+    const library = {
+      previewIngredientParses: vi.fn().mockResolvedValue(suggestions),
+      saveIngredientParses: vi.fn().mockResolvedValue({ id: "recipe-1" }),
+    };
+    sessionMocks.currentUser.mockResolvedValue({ id: "user-1" });
+    workflowMocks.createRecipeLibrary.mockReturnValue(library);
+
+    await expect(
+      previewIngredientParsesAction({ recipeId: "recipe-1" }),
+    ).resolves.toEqual({ ingredients: suggestions });
+    expect(library.saveIngredientParses).not.toHaveBeenCalled();
+
+    const formData = new FormData();
+    formData.set("recipeId", "recipe-1");
+    formData.set("ingredients", JSON.stringify(suggestions.map((item) => ({
+      ...item,
+      status: "confirmed",
+    }))));
+    await expect(saveIngredientParsesAction({}, formData)).resolves.toEqual({
+      message: "Ingredient parses saved.",
+    });
+    expect(library.saveIngredientParses).toHaveBeenCalledWith({
+      recipeId: "recipe-1",
+      ingredients: [{ ...suggestions[0], status: "confirmed" }],
+      reparseIds: [],
+    });
   });
 
   it("returns per-step ingredient suggestions without saving them", async () => {

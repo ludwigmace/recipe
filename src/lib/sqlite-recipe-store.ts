@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { Recipe, RecipeStore } from "./recipe-library";
+import type { IngredientDetails, Recipe, RecipeStore } from "./recipe-library";
 
 interface RecipeRow {
   id: string;
@@ -10,17 +10,32 @@ interface RecipeRow {
   source_url: string | null;
   badges: string;
   preparation_steps: string | null;
+  ingredient_details: string | null;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
 function fromRow(row: RecipeRow): Recipe {
+  const ingredients = JSON.parse(row.ingredients) as string[];
+  const ingredientDetails = row.ingredient_details
+    ? JSON.parse(row.ingredient_details) as IngredientDetails[]
+    : ingredients.map((sourceText, index) => ({
+        id: `legacy-${row.id}-${index}`,
+        sourceText,
+        amount: null,
+        amountMax: null,
+        amountText: null,
+        unit: null,
+        ingredientPhrase: sourceText,
+        status: "not-parsed" as const,
+      }));
   return {
     id: row.id,
     actorId: row.created_by,
     title: row.title,
-    ingredients: JSON.parse(row.ingredients) as string[],
+    ingredients,
+    ingredientDetails,
     method: JSON.parse(row.method) as string[],
     sourceUrl: row.source_url,
     badges: JSON.parse(row.badges) as string[],
@@ -70,10 +85,10 @@ export function createSqliteRecipeStore(db: Database.Database): RecipeStore {
       db.prepare(
         `INSERT INTO recipes (
            id, created_by, title, ingredients, method, source_url, badges,
-           preparation_steps, archived_at, created_at, updated_at
+            preparation_steps, ingredient_details, archived_at, created_at, updated_at
          ) VALUES (
            @id, @created_by, @title, @ingredients, @method, @source_url, @badges,
-           @preparation_steps, @archived_at, @created_at, @updated_at
+            @preparation_steps, @ingredient_details, @archived_at, @created_at, @updated_at
          )`,
       ).run({
         id: recipe.id,
@@ -86,6 +101,7 @@ export function createSqliteRecipeStore(db: Database.Database): RecipeStore {
         preparation_steps: recipe.preparationSteps
           ? JSON.stringify(recipe.preparationSteps)
           : null,
+        ingredient_details: JSON.stringify(recipe.ingredientDetails),
         archived_at: recipe.archivedAt,
         created_at: recipe.createdAt,
         updated_at: recipe.updatedAt,
@@ -107,6 +123,7 @@ export function createSqliteRecipeStore(db: Database.Database): RecipeStore {
            method = @method,
            badges = @badges,
            preparation_steps = @preparation_steps,
+           ingredient_details = @ingredient_details,
            archived_at = @archived_at,
            updated_at = @updated_at
          WHERE id = @id`,
@@ -119,6 +136,7 @@ export function createSqliteRecipeStore(db: Database.Database): RecipeStore {
         preparation_steps: updated.preparationSteps
           ? JSON.stringify(updated.preparationSteps)
           : null,
+        ingredient_details: JSON.stringify(updated.ingredientDetails),
         archived_at: updated.archivedAt,
         updated_at: updated.updatedAt,
       });
