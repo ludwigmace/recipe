@@ -122,6 +122,7 @@ export interface RecipeLibrary {
   previewIngredientParses(input: {
     recipeId: string;
     reparseIds?: string[];
+    onlyIds?: string[];
   }): Promise<IngredientDetails[]>;
   saveIngredientParses(input: {
     recipeId: string;
@@ -383,11 +384,13 @@ export function createRecipeLibrary(
       );
     },
 
-    async previewIngredientParses({ recipeId, reparseIds = [] }) {
+    async previewIngredientParses({ recipeId, reparseIds = [], onlyIds }) {
       const recipe = requireRecipe(await store.findById(recipeId));
       const explicitlyRequested = new Set(reparseIds);
+      const selectedIds = onlyIds ? new Set(onlyIds) : null;
       const toParse = recipe.ingredientDetails.filter((detail) =>
-        detail.status !== "confirmed" || explicitlyRequested.has(detail.id),
+        (!selectedIds || selectedIds.has(detail.id)) &&
+        (detail.status !== "confirmed" || explicitlyRequested.has(detail.id)),
       );
       return Promise.all(toParse.map(async (detail) => ({
         ...await ingredientParser(detail.sourceText),

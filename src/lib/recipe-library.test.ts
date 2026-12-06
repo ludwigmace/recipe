@@ -119,6 +119,13 @@ describe("RecipeLibrary", () => {
     await expect(
       library.previewIngredientParses({ recipeId: recipe.id, reparseIds: [preview[0].id] }),
     ).resolves.toHaveLength(2);
+    await expect(
+      library.previewIngredientParses({
+        recipeId: recipe.id,
+        reparseIds: [preview[0].id],
+        onlyIds: [preview[0].id],
+      }),
+    ).resolves.toHaveLength(1);
     const edited = await library.edit({
       recipeId: recipe.id,
       title: "Vegetable Soup",
