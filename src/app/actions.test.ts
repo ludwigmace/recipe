@@ -102,6 +102,26 @@ describe("recipe mutations require a signed-in user", () => {
     });
   });
 
+  it("forwards a single ingredient selection for inline reparsing", async () => {
+    const library = {
+      previewIngredientParses: vi.fn().mockResolvedValue([]),
+    };
+    sessionMocks.currentUser.mockResolvedValue({ id: "user-1" });
+    workflowMocks.createRecipeLibrary.mockReturnValue(library);
+
+    await previewIngredientParsesAction({
+      recipeId: "recipe-1",
+      onlyIds: ["ingredient-2"],
+      reparseIds: ["ingredient-2"],
+    });
+
+    expect(library.previewIngredientParses).toHaveBeenCalledWith({
+      recipeId: "recipe-1",
+      onlyIds: ["ingredient-2"],
+      reparseIds: ["ingredient-2"],
+    });
+  });
+
   it("returns per-step ingredient suggestions without saving them", async () => {
     const recipe = {
       id: "recipe-1",

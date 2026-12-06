@@ -62,6 +62,7 @@ function library() {
 export async function previewIngredientParsesAction(input: {
   recipeId: string;
   reparseIds?: string[];
+  onlyIds?: string[];
 }): Promise<{ ingredients?: IngredientDetails[]; error?: string }> {
   if (!(await currentUser())) {
     return { error: "Sign in before parsing recipe ingredients." };
