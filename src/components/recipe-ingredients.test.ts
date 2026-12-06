@@ -55,25 +55,29 @@ const recipe: Recipe = {
 };
 
 describe("RecipeIngredients", () => {
-  it("shows confirmed fields, original wording, and an explicit parse action", () => {
+  it("keeps ingredient parsing details out of the normal reading view", () => {
     const markup = renderToStaticMarkup(
       createElement(RecipeIngredients, { recipe, canEdit: true }),
     );
     expect(markup).toContain("2 cups finely chopped onions");
-    expect(markup).toContain("Confirmed");
-    expect(markup).toContain("Not parsed");
-    expect(markup).toContain("Needs review");
-    expect(markup).toContain("Original wording");
-    expect(markup).toContain("Parse ingredients");
-    expect(markup).toContain("Reparse");
+    expect(markup).toContain("salt, to taste");
+    expect(markup).toContain("Edit ingredients");
+    expect(markup).not.toContain("Confirmed");
+    expect(markup).not.toContain("Not parsed");
+    expect(markup).not.toContain("Needs review");
+    expect(markup).not.toContain("Original wording");
+    expect(markup).not.toContain("Parse ingredients");
+    expect(markup).not.toContain("Reparse");
   });
 
-  it("keeps recipe ingredients readable without signing in", () => {
+  it("keeps recipe ingredients readable and non-editable without signing in", () => {
     const markup = renderToStaticMarkup(
       createElement(RecipeIngredients, { recipe, canEdit: false }),
     );
     expect(markup).toContain("2 cups finely chopped onions");
-    expect(markup).toContain("Not parsed");
-    expect(markup).not.toContain("Parse ingredients");
+    expect(markup).toContain("salt, to taste");
+    expect(markup).not.toContain("Edit ingredients");
+    expect(markup).not.toContain("Confirmed");
+    expect(markup).not.toContain("Reparse");
   });
 });

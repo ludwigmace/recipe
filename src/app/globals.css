@@ -250,6 +250,10 @@ label { display: grid; gap: 7px; color: var(--label); font-size: 12px; font-weig
 .recipe-ingredients { min-width: 0; }
 .recipe-ingredients-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .recipe-ingredients-heading h2 { margin-bottom: 14px; }
+.ingredient-edit-surface { display: grid; gap: 16px; }
+.ingredient-edit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.ingredient-edit-actions .field-note { margin: 0; }
+.ingredient-reading-list { display: grid; gap: 12px; margin: 0; padding-left: 22px; color: var(--detail-copy); font-size: 16px; line-height: 1.65; }
 .ingredient-status-list { display: grid; gap: 12px; margin: 0; padding-left: 22px; color: var(--detail-copy); font-size: 16px; line-height: 1.65; }
 .ingredient-status-item { padding-left: 2px; }
 .ingredient-status-content { display: grid; justify-items: start; gap: 4px; }

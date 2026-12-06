@@ -16,12 +16,11 @@ import type { IngredientDetails, Recipe } from "@/lib/recipe-library";
 function amountLabel(ingredient: IngredientDetails): string {
   if (ingredient.amountText) return ingredient.amountText;
   if (ingredient.amount === null) return "";
-  const amount = formatAmountInput({
+  return formatAmountInput({
     amount: ingredient.amount,
     amountMax: ingredient.amountMax,
     amountText: null,
   });
-  return amount;
 }
 
 function statusLabel(status: IngredientDetails["status"]): string {
@@ -44,6 +43,7 @@ export function RecipeIngredients({
   canEdit: boolean;
 }) {
   const router = useRouter();
+  const [editing, setEditing] = useState(false);
   const [review, setReview] = useState<IngredientDetails[] | null>(null);
   const [reparseIds, setReparseIds] = useState<string[]>([]);
   const [amountInputs, setAmountInputs] = useState<Record<string, string>>({});
@@ -139,6 +139,14 @@ export function RecipeIngredients({
     })) ?? null);
   }
 
+  function toggleEditing() {
+    setEditing((current) => !current);
+    setReview(null);
+    setReparseIds([]);
+    setAmountInputs({});
+    setPreviewError("");
+  }
+
   const confirmedCount = review?.filter((line) => line.status === "confirmed").length ?? 0;
   const invalidAmounts = (review ?? []).some((line) => amountIsInvalid(line.id));
 
@@ -146,164 +154,198 @@ export function RecipeIngredients({
     <section className="recipe-ingredients" aria-labelledby="ingredients-title">
       <div className="recipe-ingredients-heading">
         <h2 id="ingredients-title">Ingredients</h2>
-        {canEdit && !review && (
+        {canEdit && (
           <button
             className="button button-small button-quiet"
             type="button"
-            onClick={() => void preview()}
-            disabled={previewing}
+            onClick={toggleEditing}
           >
-            {previewing ? "Parsing…" : "Parse ingredients"}
+            {editing ? "Done editing" : "Edit ingredients"}
           </button>
         )}
       </div>
 
-      {review ? (
-        <form className="ingredient-review" action={saveAction}>
-          <input type="hidden" name="recipeId" value={recipe.id} />
-          <input type="hidden" name="ingredients" value={JSON.stringify(review)} />
-          <input type="hidden" name="reparseIds" value={JSON.stringify(reparseIds)} />
-          <div className="ingredient-review-heading">
-            <div>
-              <h3>Review ingredients</h3>
-              <p className="field-note">
-                Edit the amount, unit, or ingredient. Nothing is saved until you choose Save.
-              </p>
-            </div>
-            <span className="ingredient-review-count" role="status">
-              {confirmedCount} of {review.length} confirmed
-            </span>
-          </div>
-          <div className="ingredient-review-bulk-actions">
-            <button type="button" className="text-button" onClick={confirmCleanParses}>
-              Confirm clean parses
-            </button>
-            <button type="button" className="text-button" onClick={() => confirmAll(true)}>
-              Confirm all
-            </button>
-            <button type="button" className="text-button" onClick={() => confirmAll(false)}>
-              Clear confirmations
-            </button>
-          </div>
-          <div className="ingredient-review-table" role="group" aria-label="Ingredient parse review">
-            <div className="ingredient-review-columns" aria-hidden="true">
-              <span>Amount</span>
-              <span>Unit</span>
-              <span>Ingredient</span>
-              <span>Confirm</span>
-            </div>
-            {recipe.ingredientDetails.map((original) => {
-              const line = reviewById.get(original.id);
-              if (!line) return (
-                <div className="ingredient-review-context" key={original.id}>
-                  <span>{original.status === "confirmed" ? structuredLabel(original) : original.sourceText}</span>
-                  <span className={`ingredient-status-pill ingredient-status-${original.status}`}>
-                    {statusLabel(original.status)}
-                  </span>
-                </div>
-              );
-              return (
-                <fieldset className="ingredient-review-row" key={line.id}>
-                  <legend>{line.sourceText}</legend>
-                  <label>
-                    <span className="sr-only">Amount for {line.sourceText}</span>
-                    <input
-                      type="text"
-                      inputMode="text"
-                      value={amountInputs[line.id] ?? ""}
-                      onChange={(event) => updateAmount(line.id, event.target.value)}
-                      aria-label={`Amount for ${line.sourceText}`}
-                      aria-invalid={amountIsInvalid(line.id)}
-                      placeholder="e.g. 1 1/2 or to taste"
-                    />
-                  </label>
-                  <label>
-                    <span className="sr-only">Unit for {line.sourceText}</span>
-                    <input
-                      value={line.unit ?? ""}
-                      onChange={(event) => updateLine(line.id, { unit: event.target.value || null })}
-                      aria-label={`Unit for ${line.sourceText}`}
-                      placeholder="cups"
-                    />
-                  </label>
-                  <label>
-                    <span className="sr-only">Ingredient for {line.sourceText}</span>
-                    <input
-                      value={line.ingredientPhrase}
-                      onChange={(event) => updateLine(line.id, { ingredientPhrase: event.target.value })}
-                      aria-label={`Ingredient for ${line.sourceText}`}
-                      placeholder="Ingredient"
-                    />
-                  </label>
-                  <label className="ingredient-row-confirm">
-                    <input
-                      type="checkbox"
-                      checked={line.status === "confirmed"}
-                      onChange={(event) => setReview((current) => current?.map((item) =>
-                        item.id === line.id
-                          ? { ...item, status: event.target.checked ? "confirmed" : "needs-review" }
-                          : item,
-                      ) ?? null)}
-                      aria-label={`Confirm interpretation of ${line.sourceText}`}
-                    />
-                    <span className="sr-only">Confirm</span>
-                  </label>
-                  {amountIsInvalid(line.id) && (
-                    <span className="ingredient-amount-error" role="alert">
-                      Enter a number, fraction, range, or text amount.
-                    </span>
-                  )}
-                  {line.status !== "confirmed" && (
-                    <span className="ingredient-inline-status">Needs review</span>
-                  )}
-                </fieldset>
-              );
-            })}
-          </div>
-          <div className="editor-actions">
-            <button
-              className="button button-small"
-              type="submit"
-              disabled={saving || invalidAmounts}
-            >
-              {saving ? "Saving…" : "Save ingredient parses"}
-            </button>
-            <button
-              className="text-button"
-              type="button"
-              onClick={() => {
-                setReview(null);
-                setReparseIds([]);
-                setAmountInputs({});
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-          {saveState.error && <p className="inline-error" role="alert">{saveState.error}</p>}
-        </form>
+      {!editing ? (
+        <ul className="ingredient-reading-list">
+          {recipe.ingredientDetails.map((ingredient) => (
+            <li key={ingredient.id}>
+              {ingredient.status === "confirmed"
+                ? structuredLabel(ingredient)
+                : ingredient.sourceText}
+            </li>
+          ))}
+        </ul>
       ) : (
-        <>
-          <ul className="ingredient-status-list">
-            {recipe.ingredientDetails.map((ingredient) => (
-              <li key={ingredient.id} className="ingredient-status-item">
-                <div className="ingredient-status-content">
-                  <span className={`ingredient-status-pill ingredient-status-${ingredient.status}`}>
-                    {statusLabel(ingredient.status)}
-                  </span>
-                  <span className={ingredient.status === "confirmed" ? "ingredient-structured" : undefined}>
-                    {ingredient.status === "confirmed"
-                      ? structuredLabel(ingredient)
-                      : ingredient.sourceText}
-                  </span>
-                  {ingredient.status !== "not-parsed" && (
-                    <details className="ingredient-original">
-                      <summary>Original wording</summary>
-                      <span>{ingredient.sourceText}</span>
-                    </details>
-                  )}
+        <div className="ingredient-edit-surface">
+          <div className="ingredient-edit-actions">
+            <p className="field-note">
+              Review parsing status and use Parse or Reparse to review suggested ingredient details.
+            </p>
+            <button
+              className="button button-small button-quiet"
+              type="button"
+              onClick={() => void preview()}
+              disabled={previewing || review !== null}
+            >
+              {previewing ? "Parsing…" : "Parse ingredients"}
+            </button>
+          </div>
+
+          {review ? (
+            <form className="ingredient-review" action={saveAction}>
+              <input type="hidden" name="recipeId" value={recipe.id} />
+              <input type="hidden" name="ingredients" value={JSON.stringify(review)} />
+              <input type="hidden" name="reparseIds" value={JSON.stringify(reparseIds)} />
+              <div className="ingredient-review-heading">
+                <div>
+                  <h3>Review ingredients</h3>
+                  <p className="field-note">
+                    Edit the amount, unit, or ingredient. Nothing is saved until you choose Save.
+                  </p>
                 </div>
-                {canEdit && (
+                <span className="ingredient-review-count" role="status">
+                  {confirmedCount} of {review.length} confirmed
+                </span>
+              </div>
+              <div className="ingredient-review-bulk-actions">
+                <button type="button" className="text-button" onClick={confirmCleanParses}>
+                  Confirm clean parses
+                </button>
+                <button type="button" className="text-button" onClick={() => confirmAll(true)}>
+                  Confirm all
+                </button>
+                <button type="button" className="text-button" onClick={() => confirmAll(false)}>
+                  Clear confirmations
+                </button>
+              </div>
+              <div className="ingredient-review-table" role="group" aria-label="Ingredient parse review">
+                <div className="ingredient-review-columns" aria-hidden="true">
+                  <span>Amount</span>
+                  <span>Unit</span>
+                  <span>Ingredient</span>
+                  <span>Confirm</span>
+                </div>
+                {recipe.ingredientDetails.map((original) => {
+                  const line = reviewById.get(original.id);
+                  if (!line) return (
+                    <div className="ingredient-review-context" key={original.id}>
+                      <span>
+                        {original.status === "confirmed" ? structuredLabel(original) : original.sourceText}
+                      </span>
+                      <span className={`ingredient-status-pill ingredient-status-${original.status}`}>
+                        {statusLabel(original.status)}
+                      </span>
+                    </div>
+                  );
+                  return (
+                    <fieldset className="ingredient-review-row" key={line.id}>
+                      <legend>{line.sourceText}</legend>
+                      <label>
+                        <span className="sr-only">Amount for {line.sourceText}</span>
+                        <input
+                          type="text"
+                          inputMode="text"
+                          value={amountInputs[line.id] ?? ""}
+                          onChange={(event) => updateAmount(line.id, event.target.value)}
+                          aria-label={`Amount for ${line.sourceText}`}
+                          aria-invalid={amountIsInvalid(line.id)}
+                          placeholder="e.g. 1 1/2 or to taste"
+                        />
+                      </label>
+                      <label>
+                        <span className="sr-only">Unit for {line.sourceText}</span>
+                        <input
+                          value={line.unit ?? ""}
+                          onChange={(event) => updateLine(
+                            line.id,
+                            { unit: event.target.value || null },
+                          )}
+                          aria-label={`Unit for ${line.sourceText}`}
+                          placeholder="cups"
+                        />
+                      </label>
+                      <label>
+                        <span className="sr-only">Ingredient for {line.sourceText}</span>
+                        <input
+                          value={line.ingredientPhrase}
+                          onChange={(event) => updateLine(
+                            line.id,
+                            { ingredientPhrase: event.target.value },
+                          )}
+                          aria-label={`Ingredient for ${line.sourceText}`}
+                          placeholder="Ingredient"
+                        />
+                      </label>
+                      <label className="ingredient-row-confirm">
+                        <input
+                          type="checkbox"
+                          checked={line.status === "confirmed"}
+                          onChange={(event) => setReview((current) => current?.map((item) =>
+                            item.id === line.id
+                              ? {
+                                  ...item,
+                                  status: event.target.checked ? "confirmed" : "needs-review",
+                                }
+                              : item,
+                          ) ?? null)}
+                          aria-label={`Confirm interpretation of ${line.sourceText}`}
+                        />
+                        <span className="sr-only">Confirm</span>
+                      </label>
+                      {amountIsInvalid(line.id) && (
+                        <span className="ingredient-amount-error" role="alert">
+                          Enter a number, fraction, range, or text amount.
+                        </span>
+                      )}
+                      {line.status !== "confirmed" && (
+                        <span className="ingredient-inline-status">Needs review</span>
+                      )}
+                    </fieldset>
+                  );
+                })}
+              </div>
+              <div className="editor-actions">
+                <button
+                  className="button button-small"
+                  type="submit"
+                  disabled={saving || invalidAmounts}
+                >
+                  {saving ? "Saving…" : "Save ingredient parses"}
+                </button>
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={() => {
+                    setReview(null);
+                    setReparseIds([]);
+                    setAmountInputs({});
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+              {saveState.error && <p className="inline-error" role="alert">{saveState.error}</p>}
+            </form>
+          ) : (
+            <ul className="ingredient-status-list">
+              {recipe.ingredientDetails.map((ingredient) => (
+                <li key={ingredient.id} className="ingredient-status-item">
+                  <div className="ingredient-status-content">
+                    <span className={`ingredient-status-pill ingredient-status-${ingredient.status}`}>
+                      {statusLabel(ingredient.status)}
+                    </span>
+                    <span className={ingredient.status === "confirmed" ? "ingredient-structured" : undefined}>
+                      {ingredient.status === "confirmed"
+                        ? structuredLabel(ingredient)
+                        : ingredient.sourceText}
+                    </span>
+                    {ingredient.status !== "not-parsed" && (
+                      <details className="ingredient-original">
+                        <summary>Original wording</summary>
+                        <span>{ingredient.sourceText}</span>
+                      </details>
+                    )}
+                  </div>
                   <div className="ingredient-row-actions">
                     <button
                       className="text-button ingredient-reparse"
@@ -323,12 +365,12 @@ export function RecipeIngredients({
                       </button>
                     )}
                   </div>
-                )}
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          )}
           {previewError && <p className="inline-error" role="alert">{previewError}</p>}
-        </>
+        </div>
       )}
     </section>
   );
